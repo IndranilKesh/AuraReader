@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AuraReader — User Guide & Reference Manual</title>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;max-width:900px;margin:auto;padding:24px;line-height:1.7}
+h1,h2{color:#2b5797} table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #999;padding:8px;text-align:left}
+.note{border-left:4px solid #2b5797;background:#f5f8fc;padding:12px 16px}
+</style>
+</head>
+<body>
+<header>
+<h1>AuraReader</h1>
+<p>An accessible OCR-based PDF reader designed for blind and low-vision users.</p>
+<p>Version 1.0 — Publisher: Indranil Kesh</p>
+<p>Created by Indranil Kesh with the assistance of AI. Special thanks to Pradip Chandra Sikdar for participating in the beta-testing programme and to Nikita Marti for providing the software's voice-over recordings.</p>
+</header>
+
+<h2>About AuraReader</h2>
+<p>AuraReader converts scanned PDFs, photographed pages, and many handwritten documents into accessible text that can be read and navigated using a screen reader. The application is specifically designed around NVDA and efficient keyboard navigation, ensuring that all essential functions can be performed without relying on sight or a mouse.</p>
+<p>Every button, menu, dialog, and control is fully keyboard accessible. Users who prefer a mouse may use one throughout the application, but it is never required.</p>
+<p>AuraReader supports two OCR workflows. Online Mode uses Google's Gemini models to achieve the highest recognition accuracy, particularly for difficult layouts and handwriting. Offline Mode performs OCR entirely on the local computer using Tesseract and does not require an internet connection.</p>
+<p>Alongside PDFs, AuraReader can also open and OCR plain image files directly - JPG, JPEG, PNG, BMP, TIFF, and WEBP are all supported, in both Online and Offline Mode. Several images can be selected together and are treated as one multi-page document, in filename order. Images can also be added one at a time: after opening (and optionally OCR-ing) one image, pressing Ctrl+O again and selecting another image adds it as the next page of the same document, rather than starting a new one.</p>
+<p>If a multi-image selection doesn't come out in the intended reading order, the Move Up and Move Down items in the Menu (or the Ctrl+Shift+Up Arrow / Ctrl+Shift+Down Arrow shortcuts, or F2 / F3) swap the currently displayed page with the one immediately before or after it, letting the sequence be corrected after import.</p>
+<p>An image can also be pasted directly instead of using Open Document: copying an image file in File Explorer (or copying a picture from another application) and pressing Ctrl+V inside AuraReader inserts it as the page immediately after whichever page is currently being viewed - for example, pasting while viewing page 5 of a 10-page document inserts the new page as page 6, shifting the old pages 6-10 up to 7-11.</p>
+<p>Importing a second document (another PDF via Ctrl+O, or a PDF/image pasted with Ctrl+V) always continues from the last page actually OCR'd, not from the source document's full page count: if only page 1 of a 10-page PDF was OCR'd and a second document is then added, its first page becomes page 2 - the remaining, never-processed pages 2-10 of the first PDF are permanently removed rather than left in between as unprocessed placeholders. If the newly added PDF has more than one page, AuraReader asks for a page range to OCR (or Process Entire Document) for that new PDF specifically, the same choice a brand new multi-page PDF gets when opened on its own, rather than OCR-ing all of it automatically.</p>
+<p>Before OCR runs, image pages can be automatically refined using the Refine Images button (or the F5 shortcut): unwanted background around the document is cropped away, a slightly crooked photo is straightened, and a sideways or upside-down page is corrected to right-side-up. This does not change the original image files - only the copy AuraReader uses for OCR and export.</p>
+
+<h2>Credits and Acknowledgements</h2>
+<p>AuraReader was created by Indranil Kesh with the assistance of AI.</p>
+<ul>
+<li>Indranil Kesh — Creator and developer</li>
+<li>Pradip Chandra Sikdar — Beta tester and accessibility contributor</li>
+<li>Nikita Marti — Voice-over contributor</li>
+</ul>
+<p>The project also benefits from the work of NV Access, Google, the Tesseract OCR community, and the open-source wxPython, PyMuPDF, and ReportLab projects.</p>
+
+<h2>Getting Started</h2>
+<ol>
+<li>Press Ctrl+O or activate Open Document.</li>
+<li>Select a PDF file.</li>
+<li>Specify a page range or choose Process Entire Document.</li>
+<li>Start OCR processing.</li>
+<li>The first page becomes available as soon as processing completes, while remaining pages continue processing in the background.</li>
+</ol>
+
+<div class="note">
+<strong>Tip:</strong> AuraReader can be configured as the default PDF application in Windows, allowing documents to open directly in AuraReader from File Explorer.
+</div>
+
+<h2>Choosing How a Document Is Read</h2>
+<p>After you open a PDF, the page range row contains a Reading method box, placed right after the To page field. It has three choices:</p>
+<ul>
+<li><strong>OCR with Gemini</strong> - every requested page is read by Gemini (internet and API key required).</li>
+<li><strong>OCR with Tesseract</strong> - every requested page is read by Tesseract on your own computer, never using the PDF's built-in text.</li>
+<li><strong>Open without OCR</strong> - pages are built directly from the PDF's own text, instantly and with no OCR engine, keeping headings, paragraphs, lists and tables as the author made them. Wrapped lines are rejoined into whole paragraphs.</li>
+</ul>
+<p>AuraReader looks at the file when it opens and pre-selects Open without OCR for a typed document, or your last-used OCR engine for a scanned one (Tesseract if there is no internet connection). You can change the choice before pressing Submit. A page that is only a picture, such as a cover, is reported as a picture. If a page's built-in text is damaged - for example some PDFs converted from ePub books look perfect on screen but store Bengali conjunct letters as stray symbols - AuraReader reads that page with OCR on your own computer instead, choosing the OCR language from the page's script, and tells you how many pages were read that way. This needs Tesseract and the language installed; without them the page says its text cannot be read reliably.</p>
+
+<h2>Online Mode vs. Offline Mode</h2>
+<table>
+<tr><th>Feature</th><th>Online Mode</th><th>Offline Mode</th></tr>
+<tr><td>Internet connection</td><td>Required</td><td>Not required</td></tr>
+<tr><td>Gemini API key</td><td>Required</td><td>Not required</td></tr>
+<tr><td>Handwriting recognition</td><td>Excellent</td><td>Limited</td></tr>
+<tr><td>Processing location</td><td>Google Gemini service</td><td>Local computer</td></tr>
+<tr><td>Typical accuracy</td><td>Higher</td><td>Best for clear printed text</td></tr>
+</table>
+<p>Because Online Mode sends page images to a third-party service, it should not be used for highly sensitive documents unless you are comfortable with that processing model. Offline Mode keeps all OCR processing on the local machine.</p>
+
+<h2>Getting More Accurate Offline OCR</h2>
+<p>Offline Mode's accuracy depends on the language data Tesseract uses. The data that usually comes with Tesseract is the quick version, which makes noticeably more mistakes in Bengali and other Indian languages - for example reading a conjunct such as "ট্রেন" as "টন", or dropping a dot from "ড়". Open Preference, then Download Accurate OCR Data, choose the language and confirm. The accurate data (6 to 13 megabytes) is downloaded once from the official Tesseract project, kept in AuraReader's own folder, and used automatically afterwards with no restart. When a document is read offline with the quick data, AuraReader tells you so once, and where to fix it. Online Mode with Gemini is still the most accurate choice.</p>
+
+<h2>Obtaining a Free Gemini API Key</h2>
+<p>Online Mode requires a Gemini API key. The key functions similarly to a password and authorises AuraReader to use Gemini services on your behalf.</p>
+<ol>
+<li>Visit <a href="https://aistudio.google.com/">Google AI Studio</a>.</li>
+<li>Sign in using a Google account.</li>
+<li>Select Get API Key.</li>
+<li>Create a new API key.</li>
+<li>Copy the generated key.</li>
+<li>In AuraReader, open File &gt; Change Gemini API Key and paste the key.</li>
+</ol>
+<div class="note">
+Keep the API key private. It can be viewed, regenerated, or revoked through Google AI Studio at any time.
+</div>
+<p>Google currently provides a free usage tier for Gemini. Availability and quota limits are determined by Google and may change over time.</p>
+
+<h2>Reading a Document</h2>
+<p>Once OCR results are available, pages behave like standard web content. Use your screen reader's normal browse-mode commands to navigate by headings, paragraphs, tables, links, and other document structures.</p>
+<p>Ctrl+Page Down moves to the next page. Ctrl+Page Up moves to the previous page.</p>
+<p>Pages flow into each other like one continuous document, so the arrow keys carry you across page boundaries by themselves: Down Arrow on the last line of a page moves to the first line of the next page, and Up Arrow on the first line of a page moves to the last line of the previous page. NVDA announces "Page N" as you enter a page; nothing is printed on the page itself. Ctrl+Page Down, Ctrl+Page Up, and Go to Page jump straight to a page. Press F4 to hear the page you are on. Pages that are still being processed appear at the end as soon as they are ready, without moving your cursor.</p>
+<p>The current page number is never printed inside the document itself, so it can't become unwanted text in a saved or exported file, and it stays correct even after reordering pages. Press F4 at any time to hear the current page number spoken directly. The window title is kept generic and does not include the page number.</p>
+
+<h2>Progress Reporting (Voice Mode and Text Mode)</h2>
+<p>While OCR is in progress, AuraReader can provide status updates in one of two formats:</p>
+<ul>
+<li><strong>Voice Mode:</strong> Uses recorded audio announcements together with periodic percentage updates.</li>
+<li><strong>Text Mode:</strong> Uses text and speech generated directly through the screen reader.</li>
+</ul>
+<p>Press F7 at any time to hear the current OCR progress.</p>
+
+<h2>Saving and Exporting</h2>
+<p>A PDF exported in OCR format carries a hidden copy of its OCR'd pages inside the file. Reopening it in AuraReader - from View Saved Documents, Open Document, or after receiving it from someone else - shows it immediately with its headings, lists, tables and links, with no OCR and no page range screen. A typed (non-scanned) PDF is likewise shown directly from its own text, in both Online and Offline Mode; only scanned or handwritten pages are sent to OCR. AuraReader also checks that a PDF's built-in text is trustworthy: some PDFs - Bengali PDFs made with older fonts are a common example - look perfect on screen but contain scrambled text underneath (vowel signs out of order, stray symbols). Those pages are recognised and read with OCR instead. In Offline Mode this uses Tesseract, so set the OCR language (for example Bengali) under Preference.</p>
+<p>Press Ctrl+S to save the current document as HTML, PDF, Word (.docx), or plain text. Saved documents can later be reopened without performing OCR again. A document originally opened from a PDF or from image files can be exported to Word the same way - both use the same export.</p>
+
+<h2>Saving Images as a PDF: OCRed PDF or Original PDF</h2>
+<p>When a document made from photos or image files is saved or exported as PDF, AuraReader first asks which kind of PDF to make. The choice list has two items:</p>
+<ul>
+<li><strong>OCRed PDF</strong> - a clean, typed document with real headings, lists, tables and paragraphs. It is searchable and can be read with a screen reader, but logos, signatures, stamps and pictures are not kept.</li>
+<li><strong>Original PDF</strong> - the actual pages, like a professional scan. Each photo is cut out from its background (even a page photographed at an angle is found by its four corners and flattened into a true rectangle), straightened, turned the right way up, evenly lit and sharpened, so blurry or shadowed photos become clearer. Logos, signatures, stamps and pictures stay exactly as they are, in colour. Pages close to A4 become true A4 pages. The original photos are never changed.</li>
+</ul>
+<p>Press Esc on the choice list to cancel without saving. Your last choice is remembered.</p>
+<p>An Original PDF can take a few seconds per page; AuraReader announces its progress. When it is finished, a quality report is announced and shown, with one line per page: whether it looks good or needs checking, what was done to it (cut out, straightened, turned upright) and how clearly its text could be read. A page needing a second look is named with the reason, for example a photo that is too blurry to read small print, or a page whose orientation could not be confirmed because it has very little text. This report lets you judge the result without asking a sighted colleague. An Original PDF contains pictures of the pages, so it has no selectable or screen-reader text; use the OCRed PDF for that.</p>
+
+<h2>Checking for Updates</h2>
+<p>AuraReader can check GitHub for a newer version. By default this happens automatically a few seconds after the application starts; if a newer version is found, a dialog reports the new version number and offers a button to open the download page. This automatic check can be turned off from the Menu's "Automatically Check for Updates on Startup" checkbox. A manual check is always available from the Menu's "Check for Updates..." item, regardless of that setting.</p>
+
+<h2>Asking Questions About a Document</h2>
+<p>Press Ctrl+Q to ask questions about the currently opened document. Questions may be phrased in natural language, and AuraReader will attempt to provide a direct answer based on the document content.</p>
+<p>This feature requires both internet access and a configured Gemini API key, regardless of whether the document itself was processed in Online Mode or Offline Mode.</p>
+
+<h2>Menu Organization</h2>
+<p>The Menu (and its right-click popup-menu equivalent) is organized into four submenus:</p>
+<ul>
+<li><strong>Document</strong> - Open Document, Paste Document, View Saved Documents, Save/Export Document, Close Document, Select Page Range, Process Entire Document, and Refine Images.</li>
+<li><strong>Navigation</strong> - Next Page, Previous Page, First/Last Page of Range, Go to Page, Ask About Document, Speak Progress, Find in Document, Move Page Up/Down, and Report Page Number.</li>
+<li><strong>Preference</strong> - Choose Save Folder, Change Gemini API Key, Set Tesseract OCR Path, Set Offline OCR Language, Download Accurate OCR Data, and Progress Report (Voice Mode / Text Mode).</li>
+<li><strong>Help</strong> - Check for Updates, Automatically Check for Updates on Startup, User Guide, and License Agreement.</li>
+</ul>
+<p>Every keyboard shortcut listed below works the same regardless of which submenu an item lives in - the submenus only add a layer of grouping for browsing the menu itself; they don't change how anything is triggered.</p>
+
+<h2>Complete Keyboard Shortcut Reference</h2>
+
+<h3>Document and File Commands</h3>
+<table>
+<tr><th>Shortcut</th><th>Action</th></tr>
+<tr><td>Ctrl+O</td><td>Open document</td></tr>
+<tr><td>Ctrl+V</td><td>Paste an image as the page after the one currently being viewed</td></tr>
+<tr><td>Ctrl+S</td><td>Save or export document</td></tr>
+<tr><td>Ctrl+W</td><td>Close document</td></tr>
+<tr><td>Ctrl+Q</td><td>Ask a question about the document</td></tr>
+<tr><td>F7</td><td>Report OCR progress</td></tr>
+<tr><td>Alt+F4</td><td>Exit AuraReader</td></tr>
+</table>
+
+<h3>Navigation</h3>
+<table>
+<tr><th>Shortcut</th><th>Action</th></tr>
+<tr><td>Ctrl+Page Down</td><td>Next page</td></tr>
+<tr><td>Ctrl+Page Up</td><td>Previous page</td></tr>
+<tr><td>Ctrl+Shift+Page Up</td><td>First page in current range</td></tr>
+<tr><td>Ctrl+Shift+Page Down</td><td>Last page in current range</td></tr>
+<tr><td>F8</td><td>Go to page</td></tr>
+<tr><td>Ctrl+Shift+F</td><td>Find text</td></tr>
+<tr><td>F2</td><td>Move current page up (swap with the previous page)</td></tr>
+<tr><td>F3</td><td>Move current page down (swap with the next page)</td></tr>
+<tr><td>F4</td><td>Report the current page number</td></tr>
+</table>
+
+<h3>OCR Screen</h3>
+<table>
+<tr><th>Shortcut</th><th>Action</th></tr>
+<tr><td>Enter</td><td>Submit page range</td></tr>
+<tr><td>Ctrl+Enter</td><td>Submit page range from anywhere</td></tr>
+<tr><td>F6</td><td>Submit page range</td></tr>
+<tr><td>F9</td><td>OCR entire document</td></tr>
+</table>
+
+<h3>Help</h3>
+<table>
+<tr><th>Shortcut</th><th>Action</th></tr>
+<tr><td>F1</td><td>Open the user guide</td></tr>
+</table>
+
+<h3>Image Documents</h3>
+<table>
+<tr><th>Shortcut</th><th>Action</th></tr>
+<tr><td>F5</td><td>Refine Images (crop, straighten, and correct orientation)</td></tr>
+</table>
+
+<p>All menus remain accessible through standard Alt-key navigation, and every control can be reached using Tab and Shift+Tab.</p>
+
+<h2>Troubleshooting</h2>
+
+<h3>Offline Mode reports that OCR is unavailable</h3>
+<p>This usually indicates that Tesseract OCR could not be located. Reinstall AuraReader or specify the Tesseract installation manually through the application settings.</p>
+
+<h3>Offline OCR results are inaccurate or garbled</h3>
+<p>Verify that the selected OCR language matches the language used in the document. For best Bengali and other non-Latin results, use the higher-accuracy (tessdata_best) language data for Tesseract. If a document's built-in text is scrambled, choose OCR with Tesseract, which reads the page image instead.</p>
+
+<h3>Online Mode is not functioning</h3>
+<p>Confirm that a valid Gemini API key has been entered and that the computer has an active internet connection.</p>
+
+<h2>Contact Information</h2>
+<p>For any query, feedback, or advice related to AuraReader, please write to <a href="mailto:myselfik25@gmail.com">myselfik25@gmail.com</a>.</p>
+
+<footer>
+<p>AuraReader — Accessible OCR PDF Reader. Created by Indranil Kesh with the assistance of AI. Special thanks to all testers and contributors whose feedback helped shape the software.</p>
+</footer>
+</body>
+</html>

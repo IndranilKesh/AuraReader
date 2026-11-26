@@ -1,0 +1,36 @@
+# UTF-8
+#
+# For PyInstaller's --version-file option. This embeds standard Windows
+# version-resource fields (Company Name, Product Name, File Description,
+# etc.) directly into main.exe, so anything that reads that metadata -
+# Windows Explorer's Properties > Details tab, NVDA when it announces
+# those details, the taskbar/Alt+Tab tooltip, UAC prompts, and so on -
+# has something real to show instead of a blank field.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+      StringTable(
+        u'040904B0',
+        [StringStruct(u'CompanyName', u'Indranil Kesh'),
+        StringStruct(u'FileDescription', u'AuraReader - Accessible OCR PDF Reader'),
+        StringStruct(u'FileVersion', u'1.0.0.0'),
+        StringStruct(u'InternalName', u'AuraReader'),
+        StringStruct(u'LegalCopyright', u'Copyright \u00A9 Indranil Kesh'),
+        StringStruct(u'OriginalFilename', u'main.exe'),
+        StringStruct(u'ProductName', u'AuraReader'),
+        StringStruct(u'ProductVersion', u'1.0.0.0')])
+      ]),
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)

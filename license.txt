@@ -1,0 +1,104 @@
+AURAREADER - TERMS OF USE
+Made possible through the efforts of Pradip Sikdar, Indranil Kesh, and Nikita Mardi
+
+Please read this before installing. It is written in plain English on
+purpose, not legal language, so it is actually easy to understand. By
+selecting "I accept the agreement" below, you agree to the points in
+this document.
+
+
+WHAT THIS SOFTWARE IS
+
+AuraReader is an accessibility tool that turns scanned, photographed,
+or handwritten PDF pages into text that a screen reader (such as NVDA)
+can read aloud and navigate. It can work in two different modes:
+
+  - Online Mode sends page images to Google's Gemini AI service to
+    read the text, and requires an internet connection.
+  - Offline Mode processes everything on your own computer, using the
+    free Tesseract OCR engine, and never sends anything anywhere.
+
+
+PLEASE DO NOT PROCESS SENSITIVE INFORMATION IN ONLINE MODE
+
+When you use Online Mode, the images of your document's pages are
+sent to Google's Gemini service to be read. This is a third party
+service, governed by Google's own privacy policy, not by AuraReader.
+
+Please do not use Online Mode on documents containing passwords,
+banking details, card numbers, government ID numbers, or anything
+else you would not want to leave your computer. If a document
+contains that kind of information, please use Offline Mode instead,
+which never sends anything over the internet at all.
+
+
+THIS SOFTWARE MAY MAKE MISTAKES
+
+AuraReader uses automated OCR (optical character recognition) and, in
+Online Mode, an AI model. Both can misread text, skip content, or get
+things wrong sometimes, especially on unclear scans, poor handwriting,
+or unusual layouts. Please do not treat AuraReader's output as
+guaranteed accurate, and please do not rely on it as your only source
+for anything important - a legal document, a medical instruction, a
+financial statement, or anything else where a mistake would matter.
+Where accuracy genuinely matters, please double-check important
+details another way as well.
+
+The software itself may also, occasionally, behave unexpectedly,
+freeze, or fail to open a particular file. It is provided as a
+helpful tool, not as a guaranteed, fault-free service.
+
+
+NO WARRANTY
+
+AuraReader is provided "as is," without any warranty of any kind,
+whether written or implied - including, but not limited to, any
+implied warranty that it will work correctly, that it is fit for a
+particular purpose, or that it is free of errors. You use this
+software at your own discretion and your own risk.
+
+
+LIMITATION OF LIABILITY
+
+To the fullest extent the law allows, the creators of AuraReader will
+not be liable for any loss or damage arising from your use of this
+software - including lost data, lost time, or any other direct or
+indirect harm - even if the creators have been made aware such
+problems were possible.
+
+
+THIRD-PARTY COMPONENTS
+
+AuraReader is built using several other people's and organizations'
+software and services, each governed by its own separate terms:
+Google's Gemini API (Online Mode), the Tesseract OCR engine (Offline
+Mode), NV Access's NVDA Controller Client (spoken announcements), and
+the wxPython, PyMuPDF, and ReportLab open-source libraries.
+
+
+CHANGES TO THIS SOFTWARE
+
+The creators may update, change, or discontinue AuraReader, or any
+part of it, at any time, without obligation to continue supporting
+any particular version.
+
+
+WHO CAN USE THIS SOFTWARE
+
+AuraReader is intended for general use. If you are under the age
+where you're legally able to agree to terms like these where you
+live, please have a parent or guardian install it for you and agree
+to these terms on your behalf.
+
+
+A NOTE ABOUT THIS DOCUMENT
+
+This document was written to be clear and fair, not to catch anyone
+out - but it is not a substitute for a lawyer-reviewed legal contract.
+If you are distributing this software further, or need a fully
+binding legal agreement for your own purposes, please have it
+reviewed by a qualified legal professional in your own jurisdiction.
+
+
+By selecting "I accept the agreement," you confirm that you have read
+and understood the points above.

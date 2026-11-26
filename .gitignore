@@ -1,0 +1,5 @@
+dist/
+build/
+Output/
+__pycache__/
+tesseract-bundle/
