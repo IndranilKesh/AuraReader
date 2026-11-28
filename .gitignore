@@ -3,3 +3,8 @@ build/
 Output/
 __pycache__/
 tesseract-bundle/
+dist/
+build/
+Output/
+__pycache__/
+tesseract-bundle/

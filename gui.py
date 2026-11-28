@@ -55,7 +55,7 @@ APP_TITLE = "AuraReader"
 # mechanisms - so on_about's About AuraReader dialog (see below) uses
 # these constants directly. Update all three together when the
 # version actually changes.
-APP_VERSION = "1.0"
+APP_VERSION = "1.0.1"
 APP_PUBLISHER = "Indranil Kesh"
 
 
@@ -93,6 +93,46 @@ def _bundled_resource_path(filename: str) -> str:
     else:
         base_dir = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base_dir, filename)
+
+
+_NVDA_CANCEL = None          # None = not looked up yet, False = not available
+
+
+def _nvda_cancel_speech():
+    """Tells NVDA to stop whatever it is saying right now.
+
+    NVDA's controller interface only QUEUES new text behind the speech that
+    is already playing. So without this, a message that answers a shortcut
+    (for example "Showing page 3 of 5") is heard only after NVDA has finished
+    reading the current line - which sounds as if the shortcut did nothing.
+    Uses the same nvdaControllerClient.dll the app already ships with; if it
+    is not there, or NVDA is not running, this quietly does nothing."""
+    global _NVDA_CANCEL
+    if _NVDA_CANCEL is None:
+        _NVDA_CANCEL = False
+        try:
+            for attr in ("cancel_speech", "cancel"):
+                fn = getattr(nvda_speech, attr, None)
+                if callable(fn):
+                    _NVDA_CANCEL = fn
+                    break
+            if _NVDA_CANCEL is False and sys.platform == "win32":
+                name = "nvdaControllerClient.dll"
+                candidates = [_bundled_resource_path(name),
+                              os.path.join(os.path.dirname(os.path.abspath(sys.executable)), name),
+                              os.path.join(os.path.dirname(os.path.abspath(__file__)), name)]
+                for path in candidates:
+                    if os.path.isfile(path):
+                        dll = ctypes.WinDLL(path)
+                        _NVDA_CANCEL = dll.nvdaController_cancelSpeech
+                        break
+        except Exception:
+            _NVDA_CANCEL = False
+    if _NVDA_CANCEL:
+        try:
+            _NVDA_CANCEL()
+        except Exception:
+            pass
 
 
 def _has_internet_connection(timeout: float = 1.2) -> bool:
@@ -164,6 +204,13 @@ _CONTINUOUS_SCRIPT = """<script>
         if (!el) { return false; }
         reported = String(n);
         el.focus();
+        // Also put the reading cursor at the very start of that page, so a
+        // screen reader's cursor follows (focus alone can leave it behind).
+        try {
+            var sel = window.getSelection(), rng = document.createRange();
+            rng.setStart(el, 0); rng.collapse(true);
+            sel.removeAllRanges(); sel.addRange(rng);
+        } catch (e) {}
         if (el.scrollIntoView) { el.scrollIntoView(); }
         return true;
     };
@@ -552,6 +599,184 @@ def build_page_html(page_number: int, total_requested: int, fragment_html: str, 
 </html>"""
 
 
+class _DocumentKeyHook:
+    """Safety net that makes the app's keyboard shortcuts (Ctrl+S, Ctrl+W,
+    Ctrl+O, Ctrl+Q, Ctrl+V, Ctrl+Shift+F, Ctrl+Page Up/Down, Ctrl+Shift+Page
+    Up/Down, Ctrl+Shift+Up/Down and F1-F9) work while a document is on screen.
+
+    Why it exists: once a document is showing, keyboard input is delivered to
+    the embedded Edge (WebView2) browser, which lives in a separate process.
+    wx never sees those keys (so menu shortcuts and EVT_CHAR_HOOK are silent),
+    and the in-page script only sees them when the browser itself has keyboard
+    focus inside the page - which in real use it often does not have until a
+    Tab is pressed by hand. Alt+F4 kept working only because Windows handles
+    it itself.
+
+    How it works: a Windows low-level keyboard hook sees every key press
+    BEFORE it is delivered to any window, whichever process that window is in.
+    The hook only acts while this app's main window is the active window, the
+    document view is showing and the keyboard is not in a text box or combo
+    box, so it can never touch typing in other programs or in this app's own
+    entry fields; and while any dialog is open the dialog is the active
+    window, so the hook stays out of the way. It does almost nothing inside
+    the hook itself - it hands the work to the normal event loop with
+    wx.CallAfter - because Windows disables a slow hook. If the hook cannot be
+    installed, nothing changes: the in-page script and menus work as before."""
+
+    WH_KEYBOARD_LL = 13
+    WM_KEYDOWN = 0x0100
+    WM_SYSKEYDOWN = 0x0104
+    LLKHF_INJECTED = 0x10
+    VK_SHIFT, VK_CONTROL, VK_MENU, VK_INSERT = 0x10, 0x11, 0x12, 0x2D
+    REPEAT_GAP = 0.15        # seconds: ignores the same shortcut arriving twice in a blink
+
+    def __init__(self, frame):
+        self._frame = frame
+        self._hook = None
+        self._proc = None          # must stay referenced or the callback is freed
+        self._user32 = None
+        self._last = {}
+        self._logged = 0
+
+    # ------------------------------------------------------------ install
+    def install(self):
+        if sys.platform != "win32":
+            return False
+        try:
+            from ctypes import wintypes
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            lresult = ctypes.c_ssize_t
+            hookproc = ctypes.WINFUNCTYPE(lresult, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+            class KBDLLHOOKSTRUCT(ctypes.Structure):
+                _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD),
+                            ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
+                            ("dwExtraInfo", ctypes.c_size_t)]
+
+            user32.SetWindowsHookExW.argtypes = [ctypes.c_int, hookproc, wintypes.HINSTANCE, wintypes.DWORD]
+            user32.SetWindowsHookExW.restype = ctypes.c_void_p
+            user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+            user32.CallNextHookEx.restype = lresult
+            user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+            user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+            user32.GetAsyncKeyState.restype = ctypes.c_short
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+            kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+            self._user32 = user32
+
+            def callback(n_code, w_param, l_param):
+                try:
+                    if n_code == 0 and w_param in (self.WM_KEYDOWN, self.WM_SYSKEYDOWN):
+                        kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                        if not (kb.flags & self.LLKHF_INJECTED) and self._on_key(kb.vkCode):
+                            return 1          # consumed: nobody else sees this key press
+                except Exception:
+                    pass
+                return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+            self._proc = hookproc(callback)
+            self._hook = user32.SetWindowsHookExW(
+                self.WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0)
+            self._log("installed" if self._hook else f"could not be installed (error {ctypes.get_last_error()})")
+            return bool(self._hook)
+        except Exception as exc:
+            self._hook = None
+            self._log(f"could not be installed ({exc})")
+            return False
+
+    def uninstall(self):
+        if self._hook and self._user32 is not None:
+            try:
+                self._user32.UnhookWindowsHookEx(self._hook)
+            except Exception:
+                pass
+        self._hook = None
+
+    # ------------------------------------------------------------- logic
+    def _log(self, text):
+        try:
+            with open(os.path.join(config_manager.get_config_dir(), "error.log"), "a", encoding="utf-8") as f:
+                f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')}  system-level shortcut keys: {text}\n")
+        except Exception:
+            pass
+
+    def _key_down(self, vk):
+        return bool(self._user32.GetAsyncKeyState(vk) & 0x8000)
+
+    def _should_act(self):
+        """True only while this app's main window is the active window, the
+        document view is showing, and the keyboard is not in a text field."""
+        frame = self._frame
+        if not frame.IsShown() or frame.IsIconized():
+            return False
+        if self._user32.GetForegroundWindow() != frame.GetHandle():
+            return False        # another program, or one of our own dialogs/menus, is active
+        web_view = getattr(frame, "web_view", None)
+        if web_view is None or not web_view.IsShown():
+            return False
+        focused = wx.Window.FindFocus()
+        if isinstance(focused, (wx.TextCtrl, wx.ComboBox)):
+            return False
+        return True
+
+    def _on_key(self, vk):
+        ctrl = self._key_down(self.VK_CONTROL)
+        shift = self._key_down(self.VK_SHIFT)
+        alt = self._key_down(self.VK_MENU)
+        if alt or self._key_down(self.VK_INSERT):
+            return False        # Alt+... belongs to Windows; Insert is NVDA's own key
+        action = self._action_for(vk, ctrl, shift)
+        if action is None or not self._should_act():
+            return False
+        now = time.monotonic()
+        if now - self._last.get((vk, ctrl, shift), 0.0) < self.REPEAT_GAP:
+            return True         # same shortcut again within a blink: swallow, do not repeat it
+        self._last[(vk, ctrl, shift)] = now
+        self._frame._mark_user_command()
+        wx.CallAfter(action)
+        if self._logged < 3:
+            self._logged += 1
+            self._log(f"handled key code {vk} (ctrl={ctrl}, shift={shift}) - the browser did not get it first")
+        return True
+
+    def _action_for(self, vk, ctrl, shift):
+        f = self._frame
+        none = None
+        if ctrl and not shift:
+            return {
+                ord("S"): lambda: f.on_export_document(none),
+                ord("W"): f.close_current_document,
+                ord("O"): lambda: f.on_upload(none),
+                ord("Q"): lambda: f.on_ask_document(none),
+                ord("V"): lambda: f.on_paste_image(none),
+                0x22: lambda: f.go_to_relative(+1),     # Page Down
+                0x21: lambda: f.go_to_relative(-1),     # Page Up
+            }.get(vk)
+        if ctrl and shift:
+            return {
+                ord("F"): f.open_find_dialog,
+                0x22: lambda: f.on_nav_last(none),
+                0x21: lambda: f.on_nav_first(none),
+                0x26: lambda: f.on_move_page_up(none),  # Up
+                0x28: lambda: f.on_move_page_down(none),
+            }.get(vk)
+        if not ctrl and not shift:
+            return {
+                0x70: lambda: f.on_open_help(none),         # F1
+                0x71: lambda: f.on_move_page_up(none),      # F2
+                0x72: lambda: f.on_move_page_down(none),    # F3
+                0x73: lambda: f.on_report_page_number(none),  # F4
+                0x74: lambda: f.on_refine_images(none),     # F5
+                0x75: lambda: f.on_ok_range(none),          # F6
+                0x76: lambda: f.on_speak_progress(none),    # F7
+                0x77: f.open_go_to_page_dialog,             # F8
+                0x78: lambda: f.on_ocr_entire(none),        # F9
+            }.get(vk)
+        return None
+
+
 class ApiKeyDialog(wx.Dialog):
     """First-run (or 'change key') dialog asking for the Gemini API key.
 
@@ -906,7 +1131,12 @@ class AskQuestionDialog(wx.Dialog):
 
 
 WHATS_NEW_TITLE = f"What's New in {APP_TITLE} {APP_VERSION}"
-WHATS_NEW_TEXT = """Welcome to AuraReader version 1.0, the first release.
+WHATS_NEW_TEXT = """What's new in AuraReader version 1.0.1
+
+Fixed in 1.0.1
+- Keyboard shortcuts, such as Ctrl+S to save and Alt+F4 to close, and the menus now respond normally after a document is opened. Before, they could stop working or react slowly.
+- The Reading method box no longer lags when you move between its options with Up and Down Arrow.
+- The document stays visible when you maximise the window or restore it to normal size.
 
 What AuraReader does
 - Reads scanned, printed and handwritten PDFs and images with OCR, and shows them as clean pages with headings, paragraphs, lists and tables that NVDA can read.
@@ -917,7 +1147,6 @@ What AuraReader does
 - Save or export to HTML, PDF, Word or plain text. A document saved in OCR format reopens straight away, with no new OCR.
 - When you save an image document as PDF, you can choose OCRed PDF (clean typed text) or Original PDF (straightened, cleaned pages that keep logos, signatures and stamps).
 - Ask About Document lets you ask questions about the document you are reading.
-- The window can be maximised or restored without the document disappearing.
 
 Updates
 - When a newer version is available, a message appears a few seconds after the program starts, and you can open the download page from it.
@@ -1520,6 +1749,9 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_TIMER, self._on_please_wait_timer, self._please_wait_timer)
 
         self._resize_repaint_call = None     # see _on_frame_resized
+        self._last_handled_size = None       # see _on_frame_resized
+        self._interrupt_until = 0.0          # see _mark_user_command
+        self._ocr_method_settle_call = None  # see _on_ocr_method_changed
         self._build_menu()
         self._build_ui()
         # Maximise / restore / drag-resize: the embedded browser must be
@@ -1527,6 +1759,8 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_SIZE, self._on_frame_resized)
         self.Bind(wx.EVT_MAXIMIZE, self._on_frame_resized)
         self.Bind(wx.EVT_CHAR_HOOK, self.on_char_hook)
+        self._key_hook = _DocumentKeyHook(self)
+        self._key_hook.install()
         self.CreateStatusBar()
         self.SetStatusText("Ready. Press Ctrl+O or the Open Document button to begin.")
 
@@ -1896,15 +2130,53 @@ class MainFrame(wx.Frame):
             self.ocr_method_combo.SetSelection(self.OCR_METHOD_KEYS.index(method))
 
     def _on_ocr_method_changed(self, event):
+        """Runs for EVERY Up/Down Arrow press in the Reading method box,
+        so it must be instant: it only notes the choice in memory. Saving
+        the choice and checking that Tesseract is installed (which starts
+        tesseract.exe and can take a second) wait until the person has
+        stopped moving, and run off the main thread, so the box never
+        stalls between options."""
         method = self.OCR_METHOD_KEYS[self.ocr_method_combo.GetSelection()]
-        self._apply_ocr_method(method, persist=True, sync_combo=False)
-        # NVDA already reads the new selection itself; only speak when
-        # there is something extra the person needs to know.
-        if method == "tesseract" and not pdf_processor.is_local_ocr_available():
-            self.announce(
-                "Tesseract OCR was not found on this computer. Install it, or set its "
-                "location under Preference, Set Tesseract OCR Path, before pressing Submit."
-            )
+        self._apply_ocr_method(method, persist=False, sync_combo=False)
+        try:
+            if self._ocr_method_settle_call is not None:
+                self._ocr_method_settle_call.Stop()
+        except Exception:
+            pass
+        self._ocr_method_settle_call = wx.CallLater(700, self._on_ocr_method_settled, method)
+
+    def _on_ocr_method_settled(self, method):
+        self._ocr_method_settle_call = None
+        if method != self._ocr_method:
+            return
+
+        def worker():
+            try:
+                config_manager.set_ocr_method(method)
+            except Exception:
+                pass
+            if method == "tesseract":
+                try:
+                    missing = not pdf_processor.is_local_ocr_available()
+                except Exception:
+                    missing = True
+                if missing:
+                    # NVDA already reads the new selection itself; only
+                    # speak when there is something extra to know.
+                    wx.CallAfter(
+                        self._announce_if_still_selected, "tesseract",
+                        "Tesseract OCR was not found on this computer. Install it, or set its "
+                        "location under Preference, Set Tesseract OCR Path, before pressing Submit.",
+                    )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _announce_if_still_selected(self, method, message):
+        try:
+            if self._ocr_method == method:
+                self.announce(message)
+        except Exception:
+            pass
 
     def _pick_initial_ocr_method(self) -> str:
         """Called when a PDF is opened. Looks at the file itself (see
@@ -2702,6 +2974,8 @@ class MainFrame(wx.Frame):
         unaffected.
         """
         keycode = event.GetKeyCode()
+        if event.ControlDown() or wx.WXK_F1 <= keycode <= wx.WXK_F12:
+            self._mark_user_command()
         no_mods = not event.ControlDown() and not event.AltDown() and not event.ShiftDown()
         ctrl_only = event.ControlDown() and not event.AltDown() and not event.ShiftDown()
         ctrl_shift_only = event.ControlDown() and event.ShiftDown() and not event.AltDown()
@@ -2873,8 +3147,17 @@ class MainFrame(wx.Frame):
 
     # ------------------------------------------------------ announcements
 
-    def announce(self, message: str):
+    def _mark_user_command(self):
+        """Called whenever the person has just pressed one of the app's
+        shortcuts. For the next moment, announce() first stops whatever NVDA
+        is reading so the answer is heard straight away. Announcements that
+        nobody asked for (OCR progress, "Please wait") never interrupt."""
+        self._interrupt_until = time.monotonic() + 1.5
+
+    def announce(self, message: str, interrupt: bool = False):
         """Speak via NVDA controller client if available; always mirror to status bar."""
+        if interrupt or time.monotonic() < vars(self).get("_interrupt_until", 0.0):
+            _nvda_cancel_speech()
         nvda_speech.speak(message)
         self.SetStatusText(message)
 
@@ -4986,6 +5269,7 @@ class MainFrame(wx.Frame):
                 self.announce(spoken)
             else:
                 done = "OCR complete for the selected range."
+                wx.CallLater(1000, self._refresh_current_page_indicator_if_needed)
                 if self._ocr_method == "tesseract":
                     hint = self._fast_model_hint()
                     if hint:
@@ -5175,7 +5459,7 @@ class MainFrame(wx.Frame):
             self.web_view.Show()
             self.Layout()
             self.web_view.RunScript(f"arGoto({int(target_page)});")
-            wx.CallLater(60, self._focus_webview_robustly)
+            wx.CallLater(60, self._focus_after_goto)
             if self._pending_find_term:
                 term, self._pending_find_term = self._pending_find_term, None
                 wx.CallLater(150, self._run_find_in_current_page, term)
@@ -5258,6 +5542,15 @@ class MainFrame(wx.Frame):
         event.Skip()
         if getattr(self, "web_view", None) is None:
             return
+        # Only react to a REAL change of the window's size. Repainting
+        # itself sends size events (Layout, SendSizeEvent); without this
+        # check each repaint scheduled the next one and the reading pane
+        # was being resized and repainted over and over, forever, which
+        # made keyboard shortcuts and menus sluggish or dead.
+        size = tuple(self.GetSize())
+        if size == self._last_handled_size:
+            return
+        self._last_handled_size = size
         try:
             if self._resize_repaint_call is not None:
                 self._resize_repaint_call.Stop()
@@ -5279,10 +5572,14 @@ class MainFrame(wx.Frame):
             if w > 4 and h > 4:
                 self.web_view.SetSize((w, h - 1))
             self.Layout()
-            self._nudge_webview_repaint()
+            self.web_view.Refresh()
+            self.web_view.Update()
             self.web_view.RunScript("window.dispatchEvent(new Event('resize'));")
         except Exception:
             return
+        # The window's own size is what we compare against from now on, so
+        # the size events caused by the steps above are ignored.
+        self._last_handled_size = tuple(self.GetSize())
         if first_pass:
             self._resize_repaint_call = wx.CallLater(500, self._repaint_after_resize, False)
         elif self._combined_pages is not None:
@@ -5367,6 +5664,7 @@ class MainFrame(wx.Frame):
             # it really gets painted, then verify a sighted person can see it.
             wx.CallLater(250, self._nudge_webview_repaint)
             wx.CallLater(900, self._check_page_visible)
+            wx.CallLater(1400, self._refresh_current_page_indicator_if_needed)
 
         if self._pending_ocr_args is not None:
             # The "OCR in Progress" loading page from start_ocr has
@@ -5446,6 +5744,20 @@ class MainFrame(wx.Frame):
 
         return user32.GetForegroundWindow() == hwnd
 
+    def _focus_after_goto(self):
+        """After Ctrl+Page Up/Down (or any move inside the document that is
+        already showing). wx cannot see inside the browser control, so while
+        the keyboard really is in the document wx reports "no focused window"
+        (None). The full focus routine below would then take focus OFF the
+        document and put it on the window frame, so the next shortcut or
+        arrow key went nowhere. Only step in when focus is clearly on some
+        other control."""
+        focused = wx.Window.FindFocus()
+        if focused is None or focused is self.web_view:
+            return
+        self._focus_attempts_left = 6
+        self._focus_webview_robustly()
+
     def _focus_webview_robustly(self):
         """Move keyboard focus into the WebView2 control - robustly, and
         VERIFY it actually landed rather than assuming a single call (or a
@@ -5504,6 +5816,8 @@ class MainFrame(wx.Frame):
         if url.startswith("navcmd:"):
             event.Veto()
             cmd = url[len("navcmd:"):]
+            if not cmd.startswith("pageat:"):
+                self._mark_user_command()   # a shortcut the person just pressed
             if cmd == "next":
                 # Deferred with CallAfter, exactly like every other navcmd
                 # below. This handler runs INSIDE WebView2's own
@@ -5646,6 +5960,10 @@ class MainFrame(wx.Frame):
             return
         audio_announcer.stop()
         self._please_wait_timer.Stop()
+        try:
+            self._key_hook.uninstall()
+        except Exception:
+            pass
         if self.pdf:
             self.pdf.close()
         event.Skip()

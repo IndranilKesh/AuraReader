@@ -517,6 +517,14 @@ _COMMON_TESSERACT_PATHS = [
 ]
 
 
+# Asking Tesseract for its version starts the tesseract.exe program, which
+# can take a good part of a second (antivirus scans it every time). Once it
+# has answered "ok" the answer is remembered; configure_tesseract() forgets
+# it again when the location is changed. A "not found" answer is never
+# remembered, so installing Tesseract later is noticed straight away.
+_LOCAL_OCR_OK = False
+
+
 def local_ocr_status() -> str:
     """More detailed than is_local_ocr_available()'s plain True/False -
     tells apart the two, genuinely different ways local OCR can be
@@ -538,10 +546,14 @@ def local_ocr_status() -> str:
                             common install locations, or a custom
                             config_manager.get_tesseract_path() that
                             doesn't point at a working install)."""
+    global _LOCAL_OCR_OK
     if not _PYTESSERACT_IMPORTABLE:
         return "package_missing"
+    if _LOCAL_OCR_OK:
+        return "ok"
     try:
         pytesseract.get_tesseract_version()
+        _LOCAL_OCR_OK = True
         return "ok"
     except Exception:
         return "binary_missing"
@@ -695,6 +707,8 @@ def configure_tesseract(explicit_path: str = None) -> None:
     """Finds the Tesseract program (see _configure_tesseract_exe for the
     order tried) and then prefers the app's own downloaded accurate
     language data (see _apply_user_tessdata). Safe to call repeatedly."""
+    global _LOCAL_OCR_OK
+    _LOCAL_OCR_OK = False
     _configure_tesseract_exe(explicit_path)
     _apply_user_tessdata()
 
