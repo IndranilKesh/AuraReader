@@ -55,7 +55,7 @@ APP_TITLE = "AuraReader"
 # mechanisms - so on_about's About AuraReader dialog (see below) uses
 # these constants directly. Update all three together when the
 # version actually changes.
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 APP_PUBLISHER = "Indranil Kesh"
 
 
@@ -1131,12 +1131,14 @@ class AskQuestionDialog(wx.Dialog):
 
 
 WHATS_NEW_TITLE = f"What's New in {APP_TITLE} {APP_VERSION}"
-WHATS_NEW_TEXT = """What's new in AuraReader version 1.0.2
+WHATS_NEW_TEXT = """What's new in AuraReader version 1.0.3
+
+Fixed in 1.0.3
+- Content visibility: a document now shows on the screen straight away when you open it in a normal-size window. Before, the window looked empty until you maximised it. It also stays visible when you maximise or restore the window.
 
 Fixed in 1.0.2
 - Keyboard shortcuts, such as Ctrl+S to save and Alt+F4 to close, and the menus now respond normally after a document is opened. Before, they could stop working or react slowly.
 - The Reading method box no longer lags when you move between its options with Up and Down Arrow.
-- The document is visible straight away when it opens in a normal-size window, and stays visible when you maximise or restore the window.
 
 What AuraReader does
 - Reads scanned, printed and handwritten PDFs and images with OCR, and shows them as clean pages with headings, paragraphs, lists and tables that NVDA can read.

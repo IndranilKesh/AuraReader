@@ -3,7 +3,7 @@
 ## What it is
 AuraReader is an accessible OCR PDF reader for **Windows + NVDA**, built by Indranil Kesh, who is **blind**
 and tests by ear (sighted colleagues check visuals). Python + wxPython; the reading pane is an embedded
-Edge **WebView2** browser, so NVDA browse mode works on the page. Current version: **1.0.2** (published via
+Edge **WebView2** browser, so NVDA browse mode works on the page. Current version: **1.0.3** (published via
 GitHub; `update_checker.py` reads `version.json` from the repo's main branch).
 
 Two ways to read a document:

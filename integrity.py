@@ -44,7 +44,7 @@ import os
 # {filename: sha256_hex_digest}
 # BEGIN GENERATED MANIFEST
 MANIFEST = {
-    "help.html": "9db22bb1c697af1375228fd7f44e98e8ce8b79953f0b66cab9056e8b1bce759c",
+    "help.html": "9fb15b62e0b4ba93a85d931f4ac6077f5497fca6c1e88a06f31a9bb00ec91cf9",
     "license.html": "6796a4a69ff7639dea80b1e19b952551401e89fdbfa4eec19e6adb36383adfb9",
     "audio-ocr_in_progress.wav": "0128e51231188c763e60623a55f10d36a775eac66bcda5e82e2197ebc43efc15",
     "audio-please_wait.wav": "e75aeb10b772ea2934c1d0006cb4e6457d4d98cb31f9ef77bc7bcb960d702f27",

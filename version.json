@@ -1,7 +1,7 @@
 {
-  "latest_version": "1.0.2",
+  "latest_version": "1.0.3",
   "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
   "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
-  "installer_sha256": "719bc6ce59a66cb99502fad85e701310004be6cc4b6e0f5695e7aeb7f1d5dc67",
-  "release_notes": "Press Yes to download the new installer. When your browser has downloaded AuraReader-Setup.exe, open it from your Downloads folder and follow the steps. AuraReader closes and updates itself. You need to do this by hand only this once, because from version 1.0.2 onward updates download and install automatically. New in 1.0.2: keyboard shortcuts and Help work after a document is opened, documents show straight away, and shortcut announcements interrupt NVDA."
+  "installer_sha256": "0ea609818bbd298e56daa07fc307ca33018838422aa8a160a4629fa034271764",
+  "release_notes": "The What's New page now lists the content visibility fix: documents show straight away in a normal-size window. Updates download and install automatically from this version."
 }
