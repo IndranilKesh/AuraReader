@@ -100,7 +100,7 @@ AllowNoIcons=yes
 ; itself still works the same way as Inno's native page did: Next
 ; stays blocked until "I accept the agreement" is selected. See the
 ; [Code] section for the actual implementation and further comments.
-OutputBaseFilename={#MyAppName} Setup
+OutputBaseFilename={#MyAppName}-Setup
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -247,6 +247,10 @@ Root: HKCU; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; \
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent unchecked
+; Used by the in-app updater: it runs this installer silently with /RELAUNCH=1,
+; and this entry then starts the freshly installed AuraReader again, as the
+; normal (non-administrator) user.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: ShouldRelaunch
 
 ; --- After installing ---
 ; AuraReader will immediately appear in a PDF's right-click "Open with"
@@ -362,4 +366,11 @@ begin
   end
   else
     Result := True;
+end;
+
+{ True when the installer was started by AuraReader's own updater (it passes
+  /RELAUNCH=1), so the new version is started again automatically. }
+function ShouldRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;

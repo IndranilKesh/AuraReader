@@ -17,24 +17,37 @@ GitHub REST API call, just a plain public raw-file URL:
 That file's expected shape:
 
     {
-      "latest_version": "1.0.0.0",
-      "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest",
+      "latest_version": "1.0.1",
+      "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
+      "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
+      "installer_sha256": "<64 hex characters: the SHA-256 of that installer>",
       "release_notes": "What's new in this release."
     }
 
-To publish an update: build the new installer, draft a new GitHub
-Release with it attached, then update latest_version (and
-release_notes) in version.json on the main branch. That's the ONLY
-thing that needs to change on GitHub for existing installs to notice -
-nothing about this module itself changes release to release.
+When the person answers Yes, the installer is downloaded (with a progress
+window), checked against installer_sha256, started silently, and AuraReader
+closes and is started again by the installer. If installer_url or
+installer_sha256 is missing, or the check fails for any reason, nothing is
+run: the person is offered the download link in the browser instead.
+
+To publish an update: run update_version_json.py (it fills in the version,
+the link and the SHA-256 for you), publish the GitHub Release with
+AuraReader-Setup.exe (from the Output folder) attached, and push version.json to the main
+branch. Nothing about this module changes release to release.
 """
 
+import ctypes
+import hashlib
 import json
+import os
 import re
+import sys
+import tempfile
 import threading
 import time
 import urllib.request
 import webbrowser
+from urllib.parse import urlparse
 
 import wx
 
@@ -118,6 +131,206 @@ def check_for_updates(parent, current_version: str, silent: bool = True) -> None
     threading.Thread(target=worker, daemon=True).start()
 
 
+# The installer may only come from GitHub (github.com redirects release
+# downloads to githubusercontent.com). Anything else is refused.
+_TRUSTED_HOSTS = ("github.com", "githubusercontent.com")
+
+
+def _is_trusted_https(url: str) -> bool:
+    try:
+        parts = urlparse(url)
+        host = (parts.hostname or "").lower()
+    except Exception:
+        return False
+    return parts.scheme == "https" and any(
+        host == h or host.endswith("." + h) for h in _TRUSTED_HOSTS
+    )
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _can_auto_install(info: dict) -> bool:
+    """Automatic install needs: the installed (built) program, a trusted
+    https link to the installer, and the installer's SHA-256 to check it by."""
+    if not getattr(sys, "frozen", False) or sys.platform != "win32":
+        return False
+    sha = (info.get("installer_sha256") or "").strip().lower()
+    return (
+        _is_trusted_https((info.get("installer_url") or "").strip())
+        and re.fullmatch(r"[0-9a-f]{64}", sha) is not None
+    )
+
+
+def _download_installer(url: str, dest: str, on_progress, cancel_event) -> str:
+    """Blocking download (run from a worker thread). Returns the SHA-256 of
+    what was saved. Raises _Cancelled if cancel_event is set."""
+    request = urllib.request.Request(url, headers={"User-Agent": "AuraReader-Updater"})
+    part = dest + ".part"
+    sha = hashlib.sha256()
+    with urllib.request.urlopen(request, timeout=30) as resp:
+        if not _is_trusted_https(resp.geturl()):
+            raise RuntimeError("The download was redirected to an address that is not trusted.")
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        with open(part, "wb") as out:
+            while True:
+                if cancel_event.is_set():
+                    raise _Cancelled()
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                sha.update(chunk)
+                done += len(chunk)
+                on_progress(done, total)
+    if os.path.exists(dest):
+        os.remove(dest)
+    os.replace(part, dest)
+    return sha.hexdigest()
+
+
+def _offer_browser_download(parent, download_url: str, reason: str):
+    """Fallback: show why the automatic update did not happen and open the
+    download link in the browser, so the person can still update."""
+    if download_url.lower().startswith(("https://", "http://")):
+        answer = wx.MessageBox(
+            f"{reason}\n\nWould you like to open the download link in your browser instead?",
+            "Update Could Not Be Installed Automatically",
+            wx.YES_NO | wx.ICON_WARNING, parent,
+        )
+        if answer == wx.YES:
+            try:
+                webbrowser.open(download_url)
+            except Exception:
+                pass
+    else:
+        wx.MessageBox(reason, "Update Could Not Be Installed", wx.OK | wx.ICON_WARNING, parent)
+
+
+def _start_auto_update(parent, info: dict):
+    """Yes was pressed: download the installer with a progress window, check
+    it, run it silently, and let it restart AuraReader."""
+    version = str(info.get("latest_version", "")).strip()
+    url = info["installer_url"].strip()
+    expected = info["installer_sha256"].strip().lower()
+    fallback_url = (info.get("download_url") or url).strip()
+
+    folder = os.path.join(tempfile.gettempdir(), "AuraReader-update")
+    os.makedirs(folder, exist_ok=True)
+    safe_version = re.sub(r"[^0-9A-Za-z.\-]", "_", version) or "new"
+    dest = os.path.join(folder, f"AuraReader-Setup-{safe_version}.exe")
+
+    cancel_event = threading.Event()
+    dialog = wx.ProgressDialog(
+        "Downloading AuraReader Update",
+        f"Downloading AuraReader version {version}. Please wait.",
+        maximum=100, parent=parent,
+        style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME | wx.PD_AUTO_HIDE,
+    )
+    state = {"bucket": -1, "closed": False}
+
+    def on_progress_ui(done, total):
+        if state["closed"]:
+            return
+        if total > 0:
+            percent = min(100, int(done * 100 / total))
+            keep_going, _skip = dialog.Update(
+                percent, f"Downloading AuraReader version {version}: {percent} percent.")
+            bucket = percent // 25            # tell NVDA at 0, 25, 50, 75 and 100 percent
+            if bucket != state["bucket"] and percent < 100:
+                state["bucket"] = bucket
+                try:
+                    parent.announce(f"Downloading update, {percent} percent.")
+                except Exception:
+                    pass
+        else:
+            keep_going, _skip = dialog.Pulse("Downloading AuraReader update.")
+        if not keep_going:
+            cancel_event.set()
+
+    def on_done_ui(error, digest, cancelled):
+        state["closed"] = True
+        try:
+            dialog.Destroy()
+        except Exception:
+            pass
+        if cancelled:
+            try:
+                parent.announce("Update download cancelled.")
+            except Exception:
+                pass
+            return
+        if error is not None:
+            _offer_browser_download(
+                parent, fallback_url,
+                f"The update could not be downloaded.\n\n({error})")
+            return
+        if digest != expected:
+            try:
+                os.remove(dest)
+            except Exception:
+                pass
+            _offer_browser_download(
+                parent, fallback_url,
+                "The downloaded file did not match the expected checksum, so it was "
+                "deleted and NOT installed, for your safety.")
+            return
+        try:
+            with open(dest, "rb") as f:
+                if f.read(2) != b"MZ":
+                    raise ValueError("not a Windows program")
+        except Exception:
+            _offer_browser_download(
+                parent, fallback_url, "The downloaded file is not a valid installer.")
+            return
+        _run_installer_and_exit(parent, dest, fallback_url)
+
+    def worker():
+        try:
+            digest = _download_installer(
+                url, dest,
+                lambda done, total: wx.CallAfter(on_progress_ui, done, total),
+                cancel_event)
+            wx.CallAfter(on_done_ui, None, digest, False)
+        except _Cancelled:
+            try:
+                os.remove(dest + ".part")
+            except Exception:
+                pass
+            wx.CallAfter(on_done_ui, None, None, True)
+        except Exception as ex:
+            wx.CallAfter(on_done_ui, ex, None, False)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def _run_installer_and_exit(parent, installer_path: str, fallback_url: str):
+    """Starts the checked installer silently (Windows shows its normal
+    administrator permission prompt, because the program is installed in
+    Program Files) and closes AuraReader so the files can be replaced. The
+    installer starts the new version again when it has finished."""
+    params = "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH=1"
+    try:
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, "open", installer_path, params, os.path.dirname(installer_path), 1)
+    except Exception:
+        result = 0
+    if result <= 32:
+        wx.MessageBox(
+            "The update was downloaded but the installer did not start. If you cancelled "
+            "the Windows permission prompt, you can try again from Menu, Help, Check for "
+            "Updates.",
+            "Update Not Started", wx.OK | wx.ICON_WARNING, parent)
+        return
+    try:
+        parent.announce("Installing the update. AuraReader will close and start again.")
+    except Exception:
+        pass
+    wx.CallLater(1500, parent.Close)
+
+
 def _show_update_available_dialog(parent, info: dict):
     # A plain wx.MessageBox is used deliberately: it's a native Win32
     # dialog, so screen readers get full support (focus moves to it
@@ -128,11 +341,16 @@ def _show_update_available_dialog(parent, info: dict):
     latest_version = info.get("latest_version", "?")
     download_url = (info.get("download_url") or "").strip()
     release_notes = (info.get("release_notes") or "").strip()
+    auto = _can_auto_install(info)
 
     message = f"AuraReader version {latest_version} is available."
     if release_notes:
         message += f"\n\nWhat's new:\n{release_notes}"
-    message += "\n\nWould you like to open the download page now?"
+    if auto:
+        message += ("\n\nWould you like to download and install it now? AuraReader will "
+                    "close, update itself and start again. Please save your work first.")
+    else:
+        message += "\n\nWould you like to open the download page now?"
 
     # The reading pane (an embedded browser) usually holds keyboard focus, and
     # a dialog opened while it does can go unannounced by NVDA. gui.py's own
@@ -146,8 +364,17 @@ def _show_update_available_dialog(parent, info: dict):
         message, "Update Available for AuraReader",
         wx.YES_NO | wx.ICON_INFORMATION, parent,
     )
+    if result != wx.YES:
+        return
+    if auto:
+        try:
+            _start_auto_update(parent, info)
+        except Exception as ex:
+            _offer_browser_download(
+                parent, download_url, f"The update could not be started.\n\n({ex})")
+        return
     # Only ever open a web link, whatever version.json contains.
-    if result == wx.YES and download_url.lower().startswith(("https://", "http://")):
+    if download_url.lower().startswith(("https://", "http://")):
         try:
             webbrowser.open(download_url)
         except Exception:

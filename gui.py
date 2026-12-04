@@ -1136,7 +1136,7 @@ WHATS_NEW_TEXT = """What's new in AuraReader version 1.0.1
 Fixed in 1.0.1
 - Keyboard shortcuts, such as Ctrl+S to save and Alt+F4 to close, and the menus now respond normally after a document is opened. Before, they could stop working or react slowly.
 - The Reading method box no longer lags when you move between its options with Up and Down Arrow.
-- The document stays visible when you maximise the window or restore it to normal size.
+- The document is visible straight away when it opens in a normal-size window, and stays visible when you maximise or restore the window.
 
 What AuraReader does
 - Reads scanned, printed and handwritten PDFs and images with OCR, and shows them as clean pages with headings, paragraphs, lists and tables that NVDA can read.
@@ -1149,7 +1149,7 @@ What AuraReader does
 - Ask About Document lets you ask questions about the document you are reading.
 
 Updates
-- When a newer version is available, a message appears a few seconds after the program starts, and you can open the download page from it.
+- When a newer version is available, a message appears a few seconds after the program starts. Choose Yes and AuraReader downloads the update, installs it, and starts again by itself. You only need to allow the Windows permission prompt.
 - You can also check at any time from Menu, Help, Check for Updates.
 
 Where to read this again
@@ -5531,6 +5531,22 @@ class MainFrame(wx.Frame):
         except Exception:
             pass
 
+    def _force_real_resize_if_needed(self):
+        """A document that loads while the window is NOT maximised can stay
+        blank: the embedded browser has not yet been given its real size and
+        only does so on an actual resize (maximising always worked). So give
+        the window a genuine one-pixel resize and put it back; wx then runs
+        its normal size handling and the browser takes its proper bounds.
+        Nothing to do when maximised, minimised or full screen."""
+        try:
+            if self.IsMaximized() or self.IsIconized() or self.IsFullScreen():
+                return
+            w, h = self.GetSize()
+            self.SetSize((w, h + 1))
+            self.SetSize((w, h))
+        except Exception:
+            pass
+
     def _on_frame_resized(self, event):
         """The window was resized, maximised or restored. The reading pane
         is an embedded WebView2 browser; after a big size change it can
@@ -5662,6 +5678,7 @@ class MainFrame(wx.Frame):
         if self._combined_pages is not None:
             # The reading document (not a waiting page) just loaded: make sure
             # it really gets painted, then verify a sighted person can see it.
+            wx.CallLater(120, self._force_real_resize_if_needed)
             wx.CallLater(250, self._nudge_webview_repaint)
             wx.CallLater(900, self._check_page_visible)
             wx.CallLater(1400, self._refresh_current_page_indicator_if_needed)
