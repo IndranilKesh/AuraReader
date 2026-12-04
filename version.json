@@ -1,7 +1,7 @@
 {
-  "latest_version": "1.0.1",
+  "latest_version": "1.0.2",
   "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
   "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
-  "installer_sha256": "5de98ddccc33f3d8e14c4c896968b49c58f48908ebde0cf633c79faee9d02e91",
+  "installer_sha256": "719bc6ce59a66cb99502fad85e701310004be6cc4b6e0f5695e7aeb7f1d5dc67",
   "release_notes": "Fixes keyboard shortcuts after a document is opened, page-change shortcuts, the Help file, the slow Reading method box and the blank document in a normal-size window. Shortcut announcements interrupt NVDA straight away. Updates now download and install automatically."
 }
