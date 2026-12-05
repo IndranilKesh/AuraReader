@@ -2,6 +2,6 @@
   "latest_version": "1.0.3",
   "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
   "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
-  "installer_sha256": "0ea609818bbd298e56daa07fc307ca33018838422aa8a160a4629fa034271764",
+  "installer_sha256": "54ca630f8b5d8e8ba1ab74634c0514e8bbc3bfce693bc6ac302612e2895217dc",
   "release_notes": "The What's New page now lists the content visibility fix: documents show straight away in a normal-size window. Updates download and install automatically from this version."
 }

@@ -70,3 +70,6 @@ in Inno Setup from the project folder (reads `dist\main`, writes `Output\`). For
 - The installer file is now `Output\AuraReader-Setup.exe` (no space) so `releases/latest/download/AuraReader-Setup.exe` always works.
 - Release order: build installer -> `python update_version_json.py "notes"` (fills version, links, SHA-256) -> push -> `gh release create ... "Output\AuraReader-Setup.exe"`.
 - Copies built before this version only open the link in the browser; auto-install starts working from this version onward.
+
+## Silent update and the license page
+- `NextButtonClick` in `AuraReader.iss` returns True when `WizardSilent`, otherwise the updater's silent install stopped at "You must accept the agreement" (the custom license page's radio button can never be ticked in a silent run).

@@ -354,7 +354,13 @@ end;
 // since this is a custom page instead.
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
-  if CurPageID = LicensePage.ID then
+  // A silent install (the in-app updater runs one) shows no pages, so nobody
+  // can tick the box - and whoever is updating accepted the agreement when
+  // they first installed. Without this, silent updates stopped at the
+  // "You must accept the agreement" message.
+  if WizardSilent then
+    Result := True
+  else if CurPageID = LicensePage.ID then
   begin
     Result := AcceptRadio.Checked;
     if not Result then
