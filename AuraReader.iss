@@ -103,6 +103,7 @@ AllowNoIcons=yes
 OutputBaseFilename={#MyAppName}-Setup
 Compression=lzma
 SolidCompression=yes
+RestartApplications=no
 WizardStyle=modern
 ; This app is 64-bit only (matches a 64-bit Python build) - remove these
 ; two lines if you built with 32-bit Python instead.
