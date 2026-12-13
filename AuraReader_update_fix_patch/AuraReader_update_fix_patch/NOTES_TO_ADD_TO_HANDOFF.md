@@ -1,7 +1,0 @@
-## Update download and certificates (added after the 1.0.2 -> 1.0.3 test on an office PC)
-- Symptom: "The update could not be downloaded ... CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate". Python/OpenSSL only trusts roots already in the Windows store; a browser fetches missing roots on demand. Locked-down PCs therefore fail in the app but work in the browser. The update CHECK (raw.githubusercontent.com) worked, the download (redirect to the release CDN host) did not.
-- Fix (in `update_checker.py`): `_ssl_context()` trusts the Windows store AND `certifi`'s public roots (used for the version check and the Python download). If the Python download fails for ANY reason, `_download_with_windows()` downloads with PowerShell `Invoke-WebRequest`, then `curl.exe` (Windows' own certificate handling, proxies included). The SHA-256 from `version.json` is still checked before anything runs, so the fallback does not weaken safety.
-- `version.json` now also carries optional `installer_size` (written by `update_version_json.py`) so the progress window can show a percentage during the fallback.
-- `certifi` added to `requirements.txt`; `main.spec` collects it (soft requirement).
-- IMPORTANT: the updater that runs is always the one INSTALLED. Copies of 1.0.2/1.0.3 keep the old behaviour; on such a PC the error dialog's "Yes" (open the link in the browser) is the way to update once. Updates FROM the version that contains this fix onward are robust.
-- Test: `dev_tests/test_update_ssl_fallback.py`.

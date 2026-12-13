@@ -49,6 +49,7 @@ def main():
         "download_url": INSTALLER_URL,       # older copies simply open this link
         "installer_url": INSTALLER_URL,
         "installer_sha256": sha.hexdigest(),
+        "installer_size": os.path.getsize(INSTALLER),   # bytes; lets the progress window show a percentage
         "release_notes": notes,
     }
     with open(path, "w", encoding="utf-8") as f:
