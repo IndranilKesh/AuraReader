@@ -67,7 +67,7 @@
 ; distribute the installer.
 
 #define MyAppName "AuraReader"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Indranil Kesh"
 #define MyAppExeName "main.exe"
 ; The PyInstaller output folder for this app (see main.spec: name='main')

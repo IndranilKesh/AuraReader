@@ -202,13 +202,23 @@ def set_tesseract_path(path: str) -> None:
     save_config(cfg)
 
 
+DISPLAY_MODES = ("beep", "voice", "text")
+DEFAULT_DISPLAY_MODE = "beep"
+
+
 def get_display_mode() -> str:
     """Governs ALL automatic feedback for the "waiting on the first
     page" period at the start of OCR (see gui.py's start_ocr) - both
     what's spoken/played AND what's shown on screen, controlled
-    together by the "Display Mode" combo box next to the Open Document
-    button:
+    together by the "Progress Report" combo box next to the Open
+    Document button:
 
+    - "beep" (the default, new in 1.2): a soft beep repeats every
+      couple of seconds (see beep_player.py) until the first page
+      appears. NVDA stays silent during the wait, so nothing talks over
+      the beeps; on screen, just a progress bar and the bare percentage,
+      as in "voice". The user can still press F7 at any time to hear
+      the percentage.
     - "voice": the recorded audio clips play automatically ("OCR in
       Progress" once, then "Please wait" repeated - see
       audio_announcer.play_once_then_repeat); NVDA does NOT speak
@@ -223,19 +233,20 @@ def get_display_mode() -> str:
       N percent" once and then "Please wait" every few seconds (see
       gui.py's _please_wait_timer); on screen, that same text is shown.
 
-    Defaults to "text", matching the app's behaviour before this
-    setting existed. Only ever affects that BEFORE-first-page period;
-    background OCR status shown after the first page is already
-    displayed always stays plain text/NVDA speech regardless of this
-    setting, and the manual Ctrl+P / F7 check-in shortcuts always work
-    regardless of it too."""
-    mode = load_config().get("display_mode", "text")
-    return mode if mode in ("voice", "text") else "text"
+    Defaults to "beep" when the user has never chosen a mode. Someone who
+    already chose "voice" or "text" in an earlier version keeps that
+    choice (the setting is only ever written when the user picks one).
+    Only ever affects that BEFORE-first-page period; background OCR
+    status shown after the first page is already displayed always stays
+    plain text/NVDA speech regardless of this setting, and the manual
+    Ctrl+P / F7 check-in shortcuts always work regardless of it too."""
+    mode = load_config().get("display_mode", DEFAULT_DISPLAY_MODE)
+    return mode if mode in DISPLAY_MODES else DEFAULT_DISPLAY_MODE
 
 
 def set_display_mode(mode: str) -> None:
     cfg = load_config()
-    cfg["display_mode"] = mode if mode in ("voice", "text") else "text"
+    cfg["display_mode"] = mode if mode in DISPLAY_MODES else DEFAULT_DISPLAY_MODE
     save_config(cfg)
 
 

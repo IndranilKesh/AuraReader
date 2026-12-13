@@ -39,6 +39,7 @@ import nvda_speech
 import saved_documents
 import pdf_processor
 import audio_announcer
+import beep_player
 import update_checker
 from pdf_processor import PDFDocument, ImageDocument, IMAGE_EXTENSIONS
 from gemini_ocr import ocr_batch_to_html, ask_about_document
@@ -55,7 +56,7 @@ APP_TITLE = "AuraReader"
 # mechanisms - so on_about's About AuraReader dialog (see below) uses
 # these constants directly. Update all three together when the
 # version actually changes.
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.2.0"
 APP_PUBLISHER = "Indranil Kesh"
 
 
@@ -1131,7 +1132,12 @@ class AskQuestionDialog(wx.Dialog):
 
 
 WHATS_NEW_TITLE = f"What's New in {APP_TITLE} {APP_VERSION}"
-WHATS_NEW_TEXT = """What's new in AuraReader version 1.0.3
+WHATS_NEW_TEXT = """What's new in AuraReader version 1.2.0
+
+New in 1.2.0
+- Beep Mode: while AuraReader processes the first page of a document, it now plays a soft beep every couple of seconds, so you know it is working. The beeps stop as soon as the first page appears.
+- Beep Mode is now the default. In the Progress Report list next to the Open Document button, you can choose Beep Mode, Voice Mode or Text Mode. The same choice is in Menu, Preference, Progress Report. If you chose Voice Mode or Text Mode before, AuraReader keeps your choice.
+- Press F7 at any time to hear how much of the document has been processed.
 
 Fixed in 1.0.3
 - Content visibility: a document now shows on the screen straight away when you open it in a normal-size window. Before, the window looked empty until you maximised it. It also stays visible when you maximise or restore the window.
@@ -1690,8 +1696,10 @@ class SavedDocumentsDialog(wx.Dialog):
 
 class MainFrame(wx.Frame):
     # Order matters - see _create_display_mode_combo / _on_display_mode_changed,
-    # which map combo box index 0/1 to "voice"/"text" by position.
-    DISPLAY_MODE_CHOICES = ["Voice Mode", "Text Mode"]
+    # which map a combo box index to its mode key by position (same order in
+    # both lists). "Beep Mode" (new in 1.2) is first because it is the default.
+    DISPLAY_MODE_CHOICES = ["Beep Mode", "Voice Mode", "Text Mode"]
+    DISPLAY_MODE_KEYS = ["beep", "voice", "text"]
 
     # The "Reading method" combo box next to the page range (see
     # _create_ocr_method_combo). Index in OCR_METHOD_CHOICES matches the
@@ -1898,9 +1906,13 @@ class MainFrame(wx.Frame):
         # two-way choice. Both controls always reflect and change the
         # exact same underlying setting - see _apply_display_mode.
         display_mode_menu = wx.Menu()
+        beep_mode_item = display_mode_menu.AppendRadioItem(wx.ID_ANY, "&Beep Mode")
         voice_mode_item = display_mode_menu.AppendRadioItem(wx.ID_ANY, "&Voice Mode")
         text_mode_item = display_mode_menu.AppendRadioItem(wx.ID_ANY, "&Text Mode")
-        if config_manager.get_display_mode() == "voice":
+        current_display_mode = config_manager.get_display_mode()
+        if current_display_mode == "beep":
+            beep_mode_item.Check(True)
+        elif current_display_mode == "voice":
             voice_mode_item.Check(True)
         else:
             text_mode_item.Check(True)
@@ -1940,6 +1952,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_refine_images, refine_images_item)
         self.Bind(wx.EVT_MENU, self.on_ask_document, ask_item)
         self.Bind(wx.EVT_MENU, self.on_speak_progress, speak_progress_item)
+        self.Bind(wx.EVT_MENU, lambda evt: self._on_display_mode_menu_selected("beep"), beep_mode_item)
         self.Bind(wx.EVT_MENU, lambda evt: self._on_display_mode_menu_selected("voice"), voice_mode_item)
         self.Bind(wx.EVT_MENU, lambda evt: self._on_display_mode_menu_selected("text"), text_mode_item)
         self.Bind(wx.EVT_MENU, self.on_choose_save_folder, save_folder_item)
@@ -2032,9 +2045,13 @@ class MainFrame(wx.Frame):
         download_ocr_item = pref_menu.Append(wx.ID_ANY, "&Download Accurate OCR Data...")
         pref_menu.AppendSeparator()
         display_mode_popup_menu = wx.Menu()
+        beep_mode_popup_item = display_mode_popup_menu.AppendRadioItem(wx.ID_ANY, "&Beep Mode")
         voice_mode_popup_item = display_mode_popup_menu.AppendRadioItem(wx.ID_ANY, "&Voice Mode")
         text_mode_popup_item = display_mode_popup_menu.AppendRadioItem(wx.ID_ANY, "&Text Mode")
-        if config_manager.get_display_mode() == "voice":
+        current_display_mode = config_manager.get_display_mode()
+        if current_display_mode == "beep":
+            beep_mode_popup_item.Check(True)
+        elif current_display_mode == "voice":
             voice_mode_popup_item.Check(True)
         else:
             text_mode_popup_item.Check(True)
@@ -2070,6 +2087,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_refine_images, refine_images_item)
         self.Bind(wx.EVT_MENU, self.on_ask_document, ask_item)
         self.Bind(wx.EVT_MENU, self.on_speak_progress, speak_progress_popup_item)
+        self.Bind(wx.EVT_MENU, lambda evt: self._on_display_mode_menu_selected("beep"), beep_mode_popup_item)
         self.Bind(wx.EVT_MENU, lambda evt: self._on_display_mode_menu_selected("voice"), voice_mode_popup_item)
         self.Bind(wx.EVT_MENU, lambda evt: self._on_display_mode_menu_selected("text"), text_mode_popup_item)
         self.Bind(wx.EVT_MENU, self.on_choose_save_folder, save_folder_item)
@@ -2221,18 +2239,20 @@ class MainFrame(wx.Frame):
             style=wx.CB_READONLY,
             name="Progress Report",
         )
-        # Order matters here: index 0 = "Voice Mode", index 1 = "Text
-        # Mode" - _on_display_mode_changed relies on that order
-        # matching DISPLAY_MODE_CHOICES.
+        # Order matters here: DISPLAY_MODE_KEYS has the same order as
+        # DISPLAY_MODE_CHOICES (Beep, Voice, Text) - _on_display_mode_changed
+        # relies on that.
         current_mode = config_manager.get_display_mode()
-        self.display_mode_combo.SetSelection(1 if current_mode == "text" else 0)
+        self.display_mode_combo.SetSelection(self.DISPLAY_MODE_KEYS.index(current_mode))
         self.display_mode_combo.Bind(wx.EVT_COMBOBOX, self._on_display_mode_changed)
         return self.display_mode_combo
 
     def _on_display_mode_changed(self, event):
         """Fired when the Progress Report combo box's selection changes."""
-        mode = "voice" if self.display_mode_combo.GetSelection() == 0 else "text"
-        self._apply_display_mode(mode, sync_combo=False)
+        index = self.display_mode_combo.GetSelection()
+        if not 0 <= index < len(self.DISPLAY_MODE_KEYS):
+            return
+        self._apply_display_mode(self.DISPLAY_MODE_KEYS[index], sync_combo=False)
 
     def _apply_display_mode(self, mode: str, sync_combo: bool = True):
         """Persists the chosen Progress Report mode and, if OCR is genuinely in
@@ -2256,10 +2276,17 @@ class MainFrame(wx.Frame):
         the time its own event fires)."""
         config_manager.set_display_mode(mode)
         if sync_combo:
-            self.display_mode_combo.SetSelection(0 if mode == "voice" else 1)
+            self.display_mode_combo.SetSelection(self.DISPLAY_MODE_KEYS.index(mode))
         if self._ocr_running and self.current_page is None:
             mode_note = self._mode_note()
-            if mode == "voice":
+            # Whatever was active is stopped first; then the chosen mode's
+            # own feedback starts (same mutually-exclusive pairing as start_ocr).
+            beep_player.stop()
+            if mode == "beep":
+                self._please_wait_timer.Stop()
+                audio_announcer.stop()
+                beep_player.start()
+            elif mode == "voice":
                 self._please_wait_timer.Stop()
                 audio_announcer.play_once_then_repeat("ocr_in_progress", "please_wait")
                 self.announce(f"{self._ocr_progress_percent()} percent.")
@@ -2274,7 +2301,7 @@ class MainFrame(wx.Frame):
             self._show_raw_html(self._build_waiting_page_html(mode_note), "")
 
     def _on_display_mode_menu_selected(self, mode: str):
-        """Fired when "Voice Mode" or "Text Mode" is chosen from the
+        """Fired when "Beep Mode", "Voice Mode" or "Text Mode" is chosen from the
         File menu's (or popup menu's) "Progress Report" submenu - the
         literal in-menu-bar way to change this setting, for anyone who
         wants it reachable through Alt/menu navigation rather than
@@ -2299,7 +2326,7 @@ class MainFrame(wx.Frame):
         background-OCR status for the rest of the range goes back to
         plain text regardless of this setting."""
         clamped = max(0, min(100, int(percent)))
-        if config_manager.get_display_mode() == "voice":
+        if config_manager.get_display_mode() in ("voice", "beep"):
             self.progress_label.SetLabel(f"{clamped}%")
         else:
             self.progress_label.SetLabel(text)
@@ -2354,7 +2381,7 @@ class MainFrame(wx.Frame):
           right at the start) - the small label is what actually
           updates live as pages complete."""
         percent = max(0, min(100, int(self._ocr_progress_percent())))
-        if config_manager.get_display_mode() == "voice":
+        if config_manager.get_display_mode() in ("voice", "beep"):
             return (
                 "<html><body>"
                 '<div style="display:flex;align-items:center;justify-content:center;'
@@ -4072,6 +4099,7 @@ class MainFrame(wx.Frame):
             return
 
         audio_announcer.stop()
+        beep_player.stop()
         self._please_wait_timer.Stop()
 
         if self.pdf:
@@ -4946,7 +4974,13 @@ class MainFrame(wx.Frame):
         mode_note = self._mode_note()
         display_mode = config_manager.get_display_mode()
 
-        if display_mode == "voice":
+        if display_mode == "beep":
+            # Beep Mode (the default since 1.2): a soft beep repeats until
+            # the first page appears (stopped in go_to_page, like the audio
+            # clips below). NVDA is deliberately silent here so nothing
+            # talks over the beeps; F7 still speaks the percentage on demand.
+            beep_player.start()
+        elif display_mode == "voice":
             # Voice Mode: the recorded audio clips are the PRIMARY
             # spoken feedback for this waiting period - "OCR in
             # Progress" once, then "Please wait" replayed every 3
@@ -5336,6 +5370,7 @@ class MainFrame(wx.Frame):
         # harmless no-op otherwise, including for every ordinary page
         # navigation after the first, where nothing is playing anyway).
         audio_announcer.stop()
+        beep_player.stop()
         self._please_wait_timer.Stop()
 
         self.current_page = page_num
@@ -5978,6 +6013,7 @@ class MainFrame(wx.Frame):
             event.Veto()
             return
         audio_announcer.stop()
+        beep_player.stop()
         self._please_wait_timer.Stop()
         try:
             self._key_hook.uninstall()

@@ -1,0 +1,213 @@
+diff --git a/update_checker.py b/update_checker.py
+index 46780ab..5f22603 100644
+--- a/update_checker.py
++++ b/update_checker.py
+@@ -21,6 +21,7 @@ That file's expected shape:
+       "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
+       "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
+       "installer_sha256": "<64 hex characters: the SHA-256 of that installer>",
++      "installer_size": 123456789,
+       "release_notes": "What's new in this release."
+     }
+ 
+@@ -41,6 +42,9 @@ import hashlib
+ import json
+ import os
+ import re
++import shutil
++import ssl
++import subprocess
+ import sys
+ import tempfile
+ import threading
+@@ -74,6 +78,26 @@ def _parse_version(text: str) -> tuple:
+     return tuple(numbers)
+ 
+ 
++def _ssl_context() -> ssl.SSLContext:
++    """Certificate trust for the app's own web connections.
++
++    Python (OpenSSL) only knows the root certificates that are ALREADY in
++    the Windows certificate store, while a browser fetches a missing one on
++    demand. On a locked-down or rarely updated PC (office computers, groups
++    with root-certificate updates switched off) that made the download fail
++    with "CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate"
++    even though the same link opens fine in a browser. So trust BOTH the
++    Windows store (this also keeps company inspection certificates working)
++    and the certifi list of public roots shipped with the app."""
++    context = ssl.create_default_context()
++    try:
++        import certifi
++        context.load_verify_locations(cafile=certifi.where())
++    except Exception:
++        pass
++    return context
++
++
+ def _fetch_version_info() -> dict:
+     """Blocking network call - only ever run from the background thread
+     check_for_updates() starts, never directly on the GUI thread."""
+@@ -85,7 +109,9 @@ def _fetch_version_info() -> dict:
+         f"{VERSION_URL}?t={int(time.time())}",
+         headers={"Cache-Control": "no-cache", "User-Agent": "AuraReader-UpdateCheck"},
+     )
+-    with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as resp:
++    with urllib.request.urlopen(
++        request, timeout=_REQUEST_TIMEOUT_SECONDS, context=_ssl_context()
++    ) as resp:
+         raw = resp.read().decode("utf-8")
+     return json.loads(raw)
+ 
+@@ -163,13 +189,21 @@ def _can_auto_install(info: dict) -> bool:
+     )
+ 
+ 
+-def _download_installer(url: str, dest: str, on_progress, cancel_event) -> str:
+-    """Blocking download (run from a worker thread). Returns the SHA-256 of
+-    what was saved. Raises _Cancelled if cancel_event is set."""
++def _sha256_of_file(path: str) -> str:
++    sha = hashlib.sha256()
++    with open(path, "rb") as f:
++        for chunk in iter(lambda: f.read(1024 * 1024), b""):
++            sha.update(chunk)
++    return sha.hexdigest()
++
++
++def _download_with_python(url: str, dest: str, on_progress, cancel_event) -> str:
++    """Download with Python's own web code. Returns the SHA-256 of what was
++    saved. Raises _Cancelled if cancel_event is set."""
+     request = urllib.request.Request(url, headers={"User-Agent": "AuraReader-Updater"})
+     part = dest + ".part"
+     sha = hashlib.sha256()
+-    with urllib.request.urlopen(request, timeout=30) as resp:
++    with urllib.request.urlopen(request, timeout=30, context=_ssl_context()) as resp:
+         if not _is_trusted_https(resp.geturl()):
+             raise RuntimeError("The download was redirected to an address that is not trusted.")
+         total = int(resp.headers.get("Content-Length") or 0)
+@@ -191,6 +225,94 @@ def _download_installer(url: str, dest: str, on_progress, cancel_event) -> str:
+     return sha.hexdigest()
+ 
+ 
++def _download_with_windows(url: str, dest: str, on_progress, cancel_event,
++                           expected_size: int = 0) -> str:
++    """Second way to download, used when the first fails (typically a
++    certificate problem): ask Windows itself - PowerShell, or curl.exe which
++    comes with Windows 10/11. They use the same certificate handling as the
++    browser (missing certificates are fetched automatically, company proxies
++    and their certificates just work). Safe because the caller still checks
++    the file's SHA-256 against version.json before anything is run."""
++    if not _is_trusted_https(url) or "'" in url or '"' in url:
++        raise RuntimeError("The download address is not trusted.")
++    part = dest + ".part"
++    ps_part = part.replace("'", "''")
++    script = (
++        "$ProgressPreference='SilentlyContinue'; "
++        "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}; "
++        f"Invoke-WebRequest -UseBasicParsing -Uri '{url}' -OutFile '{ps_part}'"
++    )
++    commands = [["powershell.exe", "-NoProfile", "-NonInteractive",
++                 "-ExecutionPolicy", "Bypass", "-Command", script]]
++    curl = shutil.which("curl.exe") or shutil.which("curl")
++    if curl:
++        commands.append([curl, "-L", "--fail", "--silent", "--show-error",
++                         "--ssl-no-revoke", "-o", part, url])
++    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
++    last_error = "no Windows download tool could be started"
++    for command in commands:
++        try:
++            if os.path.exists(part):
++                os.remove(part)
++        except OSError:
++            pass
++        try:
++            proc = subprocess.Popen(command, stdout=subprocess.DEVNULL,
++                                    stderr=subprocess.PIPE, creationflags=no_window)
++        except OSError as ex:
++            last_error = str(ex)
++            continue
++        while proc.poll() is None:
++            if cancel_event.is_set():
++                proc.terminate()
++                try:
++                    proc.wait(timeout=5)
++                except Exception:
++                    pass
++                raise _Cancelled()
++            try:
++                size = os.path.getsize(part)
++            except OSError:
++                size = 0
++            on_progress(size, expected_size)
++            time.sleep(0.3)
++        _out, err = proc.communicate()
++        if proc.returncode == 0 and os.path.isfile(part) and os.path.getsize(part) > 0:
++            break
++        last_error = ((err or b"").decode("utf-8", "replace").strip()[:200]
++                      or f"exit code {proc.returncode}")
++    else:
++        raise RuntimeError(last_error)
++    digest = _sha256_of_file(part)
++    if os.path.exists(dest):
++        os.remove(dest)
++    os.replace(part, dest)
++    return digest
++
++
++def _download_installer(url: str, dest: str, on_progress, cancel_event,
++                        expected_size: int = 0) -> str:
++    """Blocking download (run from a worker thread). Tries Python's own
++    connection first and, if that fails for any reason, Windows' own download
++    tools. Returns the SHA-256 of what was saved. Raises _Cancelled if
++    cancel_event is set."""
++    try:
++        return _download_with_python(url, dest, on_progress, cancel_event)
++    except _Cancelled:
++        raise
++    except Exception as first_error:
++        try:
++            os.remove(dest + ".part")
++        except OSError:
++            pass
++        try:
++            return _download_with_windows(url, dest, on_progress, cancel_event, expected_size)
++        except _Cancelled:
++            raise
++        except Exception as second_error:
++            raise RuntimeError(f"{first_error} / second try: {second_error}")
++
++
+ def _offer_browser_download(parent, download_url: str, reason: str):
+     """Fallback: show why the automatic update did not happen and open the
+     download link in the browser, so the person can still update."""
+@@ -216,6 +338,10 @@ def _start_auto_update(parent, info: dict):
+     url = info["installer_url"].strip()
+     expected = info["installer_sha256"].strip().lower()
+     fallback_url = (info.get("download_url") or url).strip()
++    try:
++        expected_size = int(info.get("installer_size") or 0)   # optional; only for a progress percentage
++    except (TypeError, ValueError):
++        expected_size = 0
+ 
+     folder = os.path.join(tempfile.gettempdir(), "AuraReader-update")
+     os.makedirs(folder, exist_ok=True)
+@@ -292,7 +418,7 @@ def _start_auto_update(parent, info: dict):
+             digest = _download_installer(
+                 url, dest,
+                 lambda done, total: wx.CallAfter(on_progress_ui, done, total),
+-                cancel_event)
++                cancel_event, expected_size)
+             wx.CallAfter(on_done_ui, None, digest, False)
+         except _Cancelled:
+             try:
+diff --git a/update_version_json.py b/update_version_json.py
+index 82bce92..3b30328 100644
+--- a/update_version_json.py
++++ b/update_version_json.py
+@@ -49,6 +49,7 @@ def main():
+         "download_url": INSTALLER_URL,       # older copies simply open this link
+         "installer_url": INSTALLER_URL,
+         "installer_sha256": sha.hexdigest(),
++        "installer_size": os.path.getsize(INSTALLER),   # bytes; lets the progress window show a percentage
+         "release_notes": notes,
+     }
+     with open(path, "w", encoding="utf-8") as f:

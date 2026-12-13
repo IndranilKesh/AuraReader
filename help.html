@@ -14,7 +14,7 @@ th,td{border:1px solid #999;padding:8px;text-align:left}
 <header>
 <h1>AuraReader</h1>
 <p>An accessible OCR-based PDF reader designed for blind and low-vision users.</p>
-<p>Version 1.0.3 — Publisher: Indranil Kesh</p>
+<p>Version 1.2.0 — Publisher: Indranil Kesh</p>
 <p>Created by Indranil Kesh with the assistance of AI. Special thanks to Pradip Chandra Sikdar for participating in the beta-testing programme and to Nikita Marti for providing the software's voice-over recordings.</p>
 </header>
 
@@ -94,9 +94,10 @@ Keep the API key private. It can be viewed, regenerated, or revoked through Goog
 <p>Pages flow into each other like one continuous document, so the arrow keys carry you across page boundaries by themselves: Down Arrow on the last line of a page moves to the first line of the next page, and Up Arrow on the first line of a page moves to the last line of the previous page. NVDA announces "Page N" as you enter a page; nothing is printed on the page itself. Ctrl+Page Down, Ctrl+Page Up, and Go to Page jump straight to a page. Press F4 to hear the page you are on. Pages that are still being processed appear at the end as soon as they are ready, without moving your cursor.</p>
 <p>The current page number is never printed inside the document itself, so it can't become unwanted text in a saved or exported file, and it stays correct even after reordering pages. Press F4 at any time to hear the current page number spoken directly. The window title is kept generic and does not include the page number.</p>
 
-<h2>Progress Reporting (Voice Mode and Text Mode)</h2>
-<p>While OCR is in progress, AuraReader can provide status updates in one of two formats:</p>
+<h2>Progress Reporting (Beep Mode, Voice Mode and Text Mode)</h2>
+<p>While AuraReader processes the first page of a document, it can provide status updates in one of three ways. Choose one in the Progress Report list next to the Open Document button, or in Menu, Preference, Progress Report:</p>
 <ul>
+<li><strong>Beep Mode (default):</strong> Plays a soft beep every couple of seconds until the first page appears. The screen reader stays quiet so nothing talks over the beeps.</li>
 <li><strong>Voice Mode:</strong> Uses recorded audio announcements together with periodic percentage updates.</li>
 <li><strong>Text Mode:</strong> Uses text and speech generated directly through the screen reader.</li>
 </ul>
@@ -127,7 +128,7 @@ Keep the API key private. It can be viewed, regenerated, or revoked through Goog
 <ul>
 <li><strong>Document</strong> - Open Document, Paste Document, View Saved Documents, Save/Export Document, Close Document, Select Page Range, Process Entire Document, and Refine Images.</li>
 <li><strong>Navigation</strong> - Next Page, Previous Page, First/Last Page of Range, Go to Page, Ask About Document, Speak Progress, Find in Document, Move Page Up/Down, and Report Page Number.</li>
-<li><strong>Preference</strong> - Choose Save Folder, Change Gemini API Key, Set Tesseract OCR Path, Set Offline OCR Language, Download Accurate OCR Data, and Progress Report (Voice Mode / Text Mode).</li>
+<li><strong>Preference</strong> - Choose Save Folder, Change Gemini API Key, Set Tesseract OCR Path, Set Offline OCR Language, Download Accurate OCR Data, and Progress Report (Beep Mode / Voice Mode / Text Mode).</li>
 <li><strong>Help</strong> - Check for Updates, Automatically Check for Updates on Startup, User Guide, and License Agreement.</li>
 </ul>
 <p>Every keyboard shortcut listed below works the same regardless of which submenu an item lives in - the submenus only add a layer of grouping for browsing the menu itself; they don't change how anything is triggered.</p>
