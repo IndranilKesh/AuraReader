@@ -381,3 +381,42 @@ function ShouldRelaunch: Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
+
+{ ---- Update from inside the app: stop the running AuraReader ourselves ----
+  The updater starts this installer with /RELAUNCH=1 and has already told the person
+  that AuraReader will close. Setup's own "Closing applications..." step can hang or
+  fail when the old copy is still alive, so end every process that runs from the
+  install folder (AuraReader and its Tesseract helper) before files are replaced.
+  A normal, manual install is NOT touched: it keeps Setup's usual "close it" prompt. }
+procedure StopRunningAuraReader;
+var
+  AppDir, Script, Params, PowerShellExe: String;
+  ResultCode: Integer;
+begin
+  AppDir := ExpandConstant('{app}');
+  if not DirExists(AppDir) then
+    Exit;
+  StringChangeEx(AppDir, #39, #39 + #39, True);
+  Log('AuraReader updater: stopping any copy running from ' + AppDir);
+  // Get-CimInstance reports the program's path even for 64-bit programs when this
+  // (32-bit) installer asks through a 32-bit PowerShell.
+  Script := '$d=' + #39 + AppDir + '\' + #39 + '; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + Script + '"';
+  if IsWin64 then
+    PowerShellExe := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe')
+  else
+    PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if (not Exec(PowerShellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+  begin
+    Log('PowerShell could not stop AuraReader, using taskkill instead');
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+  Sleep(1500);   // let Windows release the files
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if ShouldRelaunch then
+    StopRunningAuraReader;
+  Result := '';
+end;
