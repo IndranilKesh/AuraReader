@@ -1,5 +1,7 @@
 {
-  "latest_version": "1.0.3",
-  "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest",
-  "release_notes": "The What's New page now lists the content visibility fix: documents show straight away in a normal-size window. Updates download and install automatically from this version."
+  "latest_version": "1.2.0",
+  "download_url": "https://github.com/IndranilKesh/AuraReader/releases/download/v1.2.0/AuraReader-Setup.exe",
+  "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/download/v1.2.0/AuraReader-Setup.exe",
+  "installer_sha256": "2ff9d7bf919a2ff379376e376d6bd9f529a1aa088ef8675a1c72f6128a55c356",
+  "release_notes": "Beep Mode is now the default, including a soft beep while an update downloads. New bookmarks: press the key left of 1, then A, B or D, and Alt+N or Alt+P for the next or previous bookmark. Everything you activate is announced at once, and updating is safer."
 }
