@@ -1,5 +1,7 @@
 {
-  "latest_version": "1.0.3",
-  "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest",
-  "release_notes": "The What's New page now lists the content visibility fix: documents show straight away in a normal-size window. Updates download and install automatically from this version."
+  "latest_version": "1.2.1",
+  "download_url": "https://github.com/IndranilKesh/AuraReader/releases/download/v1.2.1/AuraReader-Setup.exe",
+  "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/download/v1.2.1/AuraReader-Setup.exe",
+  "installer_sha256": "27807b67290783fc5f20fd44c676c3f163f2bd49290acc492ae0824a1ae23313",
+  "release_notes": "Fixes the Error running JavaScript message and the slowdown of NVDA and the keyboard when reopening long saved documents such as books with bookmarks. Long documents now load in sections and continue automatically as you read. New Bookmark submenu in the Document menu."
 }
