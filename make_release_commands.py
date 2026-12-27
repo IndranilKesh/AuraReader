@@ -19,9 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = "IndranilKesh/AuraReader"
 PROJECT_DIR = r"G:\Files"
 ISCC = r'"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"'
-DEFAULT_NOTES = ("Beep Mode is now the default, including a soft beep while an update downloads. "
-                 "New bookmarks: press the key left of 1, then A, B or D, and Alt+N or Alt+P for the next or "
-                 "previous bookmark. Everything you activate is announced at once, and updating is safer.")
+DEFAULT_NOTES = ("Fixes the Error running JavaScript message and the slowdown of NVDA and the keyboard when "
+                 "reopening long saved documents such as books with bookmarks. Long documents now load in sections "
+                 "and continue automatically as you read. New Bookmark submenu in the Document menu.")
 
 
 def app_version() -> str:

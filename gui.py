@@ -59,7 +59,7 @@ APP_TITLE = "AuraReader"
 # mechanisms - so on_about's About AuraReader dialog (see below) uses
 # these constants directly. Update all three together when the
 # version actually changes.
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 APP_PUBLISHER = "Indranil Kesh"
 
 
@@ -220,6 +220,43 @@ def _page_body_fragment(full_page_html: str) -> str:
     inner = m.group(1) if m else full_page_html
     inner = re.sub(r"^\s*<p><strong>Page\s+\d+</strong></p>\s*", "", inner, count=1)
     return inner.strip()
+
+
+# A long saved document used to be loaded into the reading pane in one piece
+# (a 300-page book is several megabytes of page). The browser control accepts
+# at most about 2 MB through SetPage, and a page that large also makes the
+# whole program - and with it the keyboard handling NVDA depends on - crawl
+# while it loads. So only a WINDOW of pages around the one being opened is
+# loaded (up to _VIEW_WINDOW_BYTES of text); more pages are added at the end
+# while the reader approaches it, so reading on never runs into a wall.
+# Documents that fit in the window (most of them) are loaded whole, as before.
+_VIEW_WINDOW_BYTES = 900_000
+_VIEW_EXTEND_BYTES = 450_000
+_VIEW_EXTEND_WHEN_PAGES_LEFT = 12
+_VIEW_DIRECT_LOAD_BYTES = 1_200_000   # above this the page is loaded from a file, not through SetPage
+
+
+def _choose_view_window(pages: list, sizes: dict, target: int, budget: int = _VIEW_WINDOW_BYTES) -> list:
+    """Which pages (sorted) go into the reading document: all of them if they
+    fit in `budget` bytes, otherwise a block around `target` - three pages
+    ahead for every one behind, because people read forwards."""
+    if not pages:
+        return []
+    if sum(sizes[n] for n in pages) <= budget:
+        return list(pages)
+    idx = next((i for i, n in enumerate(pages) if n >= target), len(pages) - 1)
+    lo = hi = idx
+    total = sizes[pages[idx]]
+    while True:
+        grew = False
+        for _ in range(3):
+            if hi + 1 < len(pages) and total + sizes[pages[hi + 1]] <= budget:
+                hi += 1; total += sizes[pages[hi]]; grew = True
+        if lo - 1 >= 0 and total + sizes[pages[lo - 1]] <= budget:
+            lo -= 1; total += sizes[pages[lo]]; grew = True
+        if not grew:
+            break
+    return pages[lo:hi + 1]
 
 
 # Runs inside the continuous reading document (see
@@ -1507,7 +1544,14 @@ class AskQuestionDialog(wx.Dialog):
 
 
 WHATS_NEW_TITLE = f"What's New in {APP_TITLE} {APP_VERSION}"
-WHATS_NEW_TEXT = """What's new in AuraReader version 1.2.0
+WHATS_NEW_TEXT = """What's new in AuraReader version 1.2.1
+
+Fixed in 1.2.1
+- Reopening a long saved document, for example a book with bookmarks, no longer shows the "Error running JavaScript" message and no longer slows down NVDA and the keyboard. AuraReader now loads only the pages around the one you open, and adds the following pages automatically as you read towards the end, so you never reach a wall. Shorter documents load completely, as before.
+- If the reading pane ever cannot run one of its helper scripts, you are no longer shown a message box. The details are written to error.log instead.
+- Going to a page far from the pages already loaded, with Ctrl+Page Down, Go to Page or a bookmark, works as before.
+- New Bookmark submenu: Menu, Document, Bookmark has Add Bookmark, Delete Bookmark and Bookmarks List. Each item shows its shortcut in its name, so you can learn it while arrowing through the menu.
+- The User Guide now ends with a link to the AuraReader page on GitHub.
 
 New in 1.2.0
 
@@ -2149,6 +2193,8 @@ class MainFrame(wx.Frame):
         self._bookmarks_unsaved = False      # bookmarks that are not yet inside any saved file
         self._last_jump = None               # (page, offset) of the bookmark we last jumped to
         self._closing_for_update = False     # True while the updater is about to close the program
+        self._windowed = False               # the reading document holds only some of the pages (see _choose_view_window)
+        self._view_file_url = None           # set when the reading document was opened from a temporary file
         self._caret_request = "add"          # why the page was asked for the cursor position: add | next | prev
         self._last_bookmark_step = 0.0
 
@@ -2207,6 +2253,21 @@ class MainFrame(wx.Frame):
 
     # ---------------------------------------------------------------- UI
 
+    def _make_bookmark_menu(self):
+        """The Document > Bookmark submenu: the three bookmark commands, each
+        with its shortcut in its name (so a screen reader reads it while
+        arrowing through the menu). Used by both the menu bar and the pop-up
+        menu. The shortcuts are the Grab Action Key layer, which the keyboard
+        hook handles, so they are not registered as menu accelerators."""
+        bookmark_menu = wx.Menu()
+        add_item = bookmark_menu.Append(wx.ID_ANY, "&Add Bookmark (Grab Action Key, then A)")
+        delete_item = bookmark_menu.Append(wx.ID_ANY, "&Delete Bookmark (Grab Action Key, then D)")
+        list_item = bookmark_menu.Append(wx.ID_ANY, "&Bookmarks List (Grab Action Key, then B)")
+        self.Bind(wx.EVT_MENU, lambda evt: self.grab_add_bookmark(), add_item)
+        self.Bind(wx.EVT_MENU, lambda evt: self.grab_delete_bookmark(), delete_item)
+        self.Bind(wx.EVT_MENU, lambda evt: self.grab_show_bookmarks(), list_item)
+        return bookmark_menu
+
     def _build_menu(self):
         menubar = wx.MenuBar()
 
@@ -2259,6 +2320,8 @@ class MainFrame(wx.Frame):
         # swallow a key before EVT_CHAR_HOOK ever sees it.
         ok_range_item = doc_menu.Append(wx.ID_ANY, "Select Page Range...\tF6")
         entire_doc_item = doc_menu.Append(wx.ID_ANY, "Process Entire Document\tF9")
+        doc_menu.AppendSeparator()
+        doc_menu.AppendSubMenu(self._make_bookmark_menu(), "&Bookmark")
         menu.AppendSubMenu(doc_menu, "&Document")
 
         # ==================================================== Image
@@ -2420,6 +2483,8 @@ class MainFrame(wx.Frame):
         doc_menu.AppendSeparator()
         ok_range_item = doc_menu.Append(wx.ID_ANY, "Select Page Range...\tF6")
         entire_doc_item = doc_menu.Append(wx.ID_ANY, "Process Entire Document\tF9")
+        doc_menu.AppendSeparator()
+        doc_menu.AppendSubMenu(self._make_bookmark_menu(), "&Bookmark")
         menu.AppendSubMenu(doc_menu, "&Document")
 
         # ==================================================== Image
@@ -3338,7 +3403,7 @@ class MainFrame(wx.Frame):
 }})();
 """
         try:
-            result = self.web_view.RunScript(js)
+            result = self._run_script(js)
         except Exception as ex:
             self.announce(
                 f"Found the count, but could not move to it on the page "
@@ -5878,7 +5943,7 @@ class MainFrame(wx.Frame):
         if self._combined_pages is None or self._webview_focus_pending:
             return
         try:
-            self.web_view.RunScript(f"arSetIndicator({json.dumps(self._indicator_text())});")
+            self._run_script(f"arSetIndicator({json.dumps(self._indicator_text())});")
         except Exception:
             pass
 
@@ -5910,17 +5975,25 @@ class MainFrame(wx.Frame):
         <head>, styling and the key-handling script are taken from a
         stored page (identical for every page) so none of that is
         duplicated or changed."""
-        pages = sorted(p for p, h in self.pages_html.items() if h)
+        all_pages = sorted(p for p, h in self.pages_html.items() if h)
         base = self.pages_html.get(target_page, "")
         if "<body>" not in base or "<script" not in base:
             base = next((self.pages_html[p] for p in pages
                          if "<body>" in self.pages_html[p] and "<script" in self.pages_html[p]), "")
         if not base:
+            self._windowed = False
             return self.pages_html.get(target_page, ""), {target_page}
 
+        fragments = {n: _page_body_fragment(self.pages_html[n]) for n in all_pages}
+        sizes = {n: len(f.encode("utf-8")) for n, f in fragments.items()}
+        pages = _choose_view_window(all_pages, sizes, target_page)
+        self._windowed = len(pages) < len(all_pages)
+        if self._windowed or sum(sizes[n] for n in pages) > 400_000:
+            _log_note("display", f"reading document: {len(pages)} of {len(all_pages)} pages loaded "
+                                 f"({sum(sizes[n] for n in pages) // 1024} KB of text), starting at page {target_page}")
         sections = "\n".join(
             f'<section id="ar-page-{n}" data-ar-page="{n}" aria-label="Page {n}" tabindex="-1">\n'
-            f'{_page_body_fragment(self.pages_html[n])}\n</section>'
+            f'{fragments[n]}\n</section>'
             for n in pages
         )
         indicator_text = self._indicator_text()
@@ -5942,7 +6015,7 @@ class MainFrame(wx.Frame):
         if self._combined_pages is not None and target_page in self._combined_pages:
             self.web_view.Show()
             self.Layout()
-            self.web_view.RunScript(f"window.__arPin = null; arGoto({int(target_page)});")
+            self._run_script(f"window.__arPin = null; arGoto({int(target_page)});")
             wx.CallLater(60, self._focus_after_goto)
             if self._pending_find_term:
                 term, self._pending_find_term = self._pending_find_term, None
@@ -5952,8 +6025,62 @@ class MainFrame(wx.Frame):
         self._webview_focus_pending = True
         self.web_view.Show()
         self.Layout()
-        self.web_view.SetPage(html, "")
+        self._load_document_html(html)
         self._combined_pages = included
+
+    def _load_document_html(self, html: str):
+        """Shows the reading document. Normal sizes go straight in; anything
+        too big for SetPage is written to a temporary file and opened from
+        there (and the previous such file is removed)."""
+        if len(html.encode("utf-8")) <= _VIEW_DIRECT_LOAD_BYTES:
+            self._view_file_url = None
+            self.web_view.SetPage(html, "")
+            return
+        folder = os.path.join(tempfile.gettempdir(), "AuraReader-view")
+        os.makedirs(folder, exist_ok=True)
+        self._remove_view_files()
+        path = os.path.join(folder, f"view-{uuid.uuid4().hex[:8]}.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(html)
+        self._view_file_url = "file:///" + path.replace("\\", "/")
+        _log_note("display", f"document too large for SetPage ({len(html) // 1024} KB), opened from {path}")
+        self.web_view.LoadURL(self._view_file_url)
+
+    def _remove_view_files(self):
+        folder = os.path.join(tempfile.gettempdir(), "AuraReader-view")
+        try:
+            for name in os.listdir(folder):
+                if name.startswith("view-") and name.endswith(".html"):
+                    try:
+                        os.remove(os.path.join(folder, name))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    def _extend_window_if_needed(self, page_num: int):
+        """The reader is getting near the last page that is loaded: add the
+        next pages after it (appended, so nothing above the cursor changes)."""
+        if (not self._windowed or self._combined_pages is None or self._webview_focus_pending
+                or not self._combined_pages):
+            return
+        pages_left = sum(1 for n in self._combined_pages if n > page_num)
+        if pages_left > _VIEW_EXTEND_WHEN_PAGES_LEFT:
+            return
+        last = max(self._combined_pages)
+        budget = _VIEW_EXTEND_BYTES
+        added = 0
+        for n in sorted(p for p, h in self.pages_html.items() if h and p > last):
+            size = len(_page_body_fragment(self.pages_html[n]).encode("utf-8"))
+            if added and size > budget:
+                break
+            budget -= size
+            self._insert_page_into_document(n)
+            added += 1
+            if budget <= 0:
+                break
+        if not any(p > max(self._combined_pages) for p, h in self.pages_html.items() if h):
+            self._windowed = False
 
     def _insert_page_into_document(self, page_num):
         """A page finished OCR in the background: add its section to
@@ -5966,7 +6093,7 @@ class MainFrame(wx.Frame):
             return
         fragment = _page_body_fragment(html)
         try:
-            self.web_view.RunScript(f"arInsertPage({int(page_num)}, {json.dumps(fragment)});")
+            self._run_script(f"arInsertPage({int(page_num)}, {json.dumps(fragment)});")
             self._combined_pages.add(page_num)
         except Exception:
             self._combined_pages = None   # rebuild on next navigation
@@ -5976,8 +6103,9 @@ class MainFrame(wx.Frame):
         couldn't be inserted then - add them now that it has."""
         if self._combined_pages is None:
             return
+        limit = max(self._combined_pages) if (self._windowed and self._combined_pages) else None
         for p in sorted(self.pages_html):
-            if p not in self._combined_pages:
+            if p not in self._combined_pages and (limit is None or p < limit):
                 self._insert_page_into_document(p)
 
     def _on_cursor_entered_page(self, page_num):
@@ -5985,6 +6113,7 @@ class MainFrame(wx.Frame):
             return
         self.current_page = page_num
         self.SetStatusText(f"Showing page {page_num} of {self.range_to}.")
+        self._extend_window_if_needed(page_num)
 
     # ---------------------------------------------- Grab Action Key + bookmarks
 
@@ -6064,13 +6193,41 @@ class MainFrame(wx.Frame):
             return
         self._request_caret("add")
 
+    def _run_script(self, js: str):
+        """web_view.RunScript that can never put a dialog on screen. When the
+        browser control cannot run a script (still loading, just replaced...)
+        wxWidgets itself shows an "Error running JavaScript:" message box, and
+        no try/except can stop that. Here the message is switched off, and a
+        failure is written to error.log (once per kind) instead."""
+        nolog = wx.LogNull()
+        try:
+            result = self.web_view.RunScript(js)
+        except Exception as ex:
+            self._note_script_failure(js, f"{type(ex).__name__}: {ex}")
+            raise
+        finally:
+            del nolog
+        if isinstance(result, tuple) and result and result[0] is False:
+            self._note_script_failure(js, f"returned {result!r}")
+        elif result is False:
+            self._note_script_failure(js, "returned False")
+        return result
+
+    def _note_script_failure(self, js: str, what: str):
+        kind = js.strip().split("(")[0][:40]
+        seen = vars(self).setdefault("_script_failures_logged", set())
+        if kind in seen:
+            return
+        seen.add(kind)
+        _log_note("display", f"a page script could not run ({kind}...): {what}")
+
     def _read_caret_sync(self):
         """Asks the page where the reading cursor is and reads the answer
         straight back (no address round trip, so nothing can be dropped).
         Returns (answered, info): answered is False if the app could not get
         an answer this way; info is a dict or None (no cursor in the page)."""
         try:
-            result = self.web_view.RunScript("arCaretJson();")
+            result = self._run_script("arCaretJson();")
         except Exception:
             return False, None
         if not isinstance(result, tuple) or len(result) != 2:
@@ -6100,7 +6257,7 @@ class MainFrame(wx.Frame):
             self._handle_caret(info)
             return
         try:
-            self.web_view.RunScript("arReportCaret();")
+            self._run_script("arReportCaret();")
         except Exception:
             self._handle_caret(None)
 
@@ -6113,7 +6270,7 @@ class MainFrame(wx.Frame):
         self._last_bookmark_step = now
         if from_hook:
             try:
-                self.web_view.RunScript("if (window.arCancelAltTap) { arCancelAltTap(); }")
+                self._run_script("if (window.arCancelAltTap) { arCancelAltTap(); }")
             except Exception:
                 pass
         if not self.pages_html:
@@ -6266,7 +6423,7 @@ class MainFrame(wx.Frame):
     def _run_goto_offset(self, bm: dict):
         try:
             spoken = f"Bookmark {bm['name']}" + (f", {bm['context']}" if bm.get("context") else "")
-            result = self.web_view.RunScript(
+            result = self._run_script(
                 f"arGotoOffset({int(bm['page'])}, {int(bm['offset'])}, {json.dumps(spoken)});")
             if isinstance(result, tuple) and len(result) == 2:
                 ok, value = result
@@ -6390,7 +6547,7 @@ class MainFrame(wx.Frame):
             self.Layout()
             self.web_view.Refresh()
             self.web_view.Update()
-            self.web_view.RunScript("window.dispatchEvent(new Event('resize'));")
+            self._run_script("window.dispatchEvent(new Event('resize'));")
         except Exception:
             return
         # The window's own size is what we compare against from now on, so
@@ -6412,7 +6569,7 @@ class MainFrame(wx.Frame):
         if self._combined_pages is None:
             return   # a waiting/placeholder page is showing, not the document
         try:
-            result = self.web_view.RunScript(self._VISIBILITY_PROBE_JS)
+            result = self._run_script(self._VISIBILITY_PROBE_JS)
         except Exception:
             return
         ok, out = (result if isinstance(result, tuple) else (bool(result), ""))
@@ -6439,7 +6596,7 @@ class MainFrame(wx.Frame):
         if fg and bg and data.get("len", 0) > 0 and sum(abs(a - b) for a, b in zip(fg, bg)) < 60:
             problems.append("text colour was almost the same as the background")
             try:
-                self.web_view.RunScript(
+                self._run_script(
                     "document.documentElement.style.setProperty('color-scheme','light','important');"
                     "document.body.style.setProperty('color','#000','important');"
                     "document.body.style.setProperty('background-color','#fff','important');"
@@ -6791,6 +6948,7 @@ class MainFrame(wx.Frame):
         audio_announcer.stop()
         beep_player.stop()
         self._please_wait_timer.Stop()
+        self._remove_view_files()
         try:
             self._key_hook.uninstall()
         except Exception:

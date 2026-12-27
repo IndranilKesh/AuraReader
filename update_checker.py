@@ -18,8 +18,8 @@ That file's expected shape:
 
     {
       "latest_version": "1.0.1",
-      "download_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
-      "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/latest/download/AuraReader-Setup.exe",
+      "download_url": "https://github.com/IndranilKesh/AuraReader/releases/download/v1.2.1/AuraReader-Setup.exe",
+      "installer_url": "https://github.com/IndranilKesh/AuraReader/releases/download/v1.2.1/AuraReader-Setup.exe",
       "installer_sha256": "<64 hex characters: the SHA-256 of that installer>",
       "release_notes": "What's new in this release."
     }
