@@ -80,6 +80,12 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
+; An update started from inside AuraReader runs this installer silently while
+; AuraReader is still open. Setup asks Windows to close it (CloseApplications);
+; AuraReader starts itself again afterwards (see ShouldRelaunch below), so
+; Setup must NOT also restart it: that would open two copies.
+CloseApplications=yes
+RestartApplications=no
 ; Removes the "Select Start Menu Folder" wizard page entirely - that
 ; page is exactly where the "Don't create a Start Menu folder"
 ; checkbox lives, so removing the page removes that option along with
@@ -103,7 +109,6 @@ AllowNoIcons=yes
 OutputBaseFilename={#MyAppName}-Setup
 Compression=lzma
 SolidCompression=yes
-RestartApplications=no
 WizardStyle=modern
 ; This app is 64-bit only (matches a 64-bit Python build) - remove these
 ; two lines if you built with 32-bit Python instead.
@@ -382,41 +387,50 @@ begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
-{ ---- Update from inside the app: stop the running AuraReader ourselves ----
-  The updater starts this installer with /RELAUNCH=1 and has already told the person
-  that AuraReader will close. Setup's own "Closing applications..." step can hang or
-  fail when the old copy is still alive, so end every process that runs from the
-  install folder (AuraReader and its Tesseract helper) before files are replaced.
-  A normal, manual install is NOT touched: it keeps Setup's usual "close it" prompt. }
-procedure StopRunningAuraReader;
+{ True while a copy of AuraReader that runs from ExePath is still open. }
+function IsAuraReaderRunning(ExePath: String): Boolean;
 var
-  AppDir, Script, Params, PowerShellExe: String;
+  Escaped: String;
   ResultCode: Integer;
 begin
-  AppDir := ExpandConstant('{app}');
-  if not DirExists(AppDir) then
+  Result := False;
+  Escaped := ExePath;
+  StringChange(Escaped, '''', '''''');
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -Command "if (Get-Process | Where-Object { $_.Path -eq ''' + Escaped + ''' }) { exit 1 } else { exit 0 }"',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := (ResultCode = 1);
+end;
+
+{ A silent update (started from AuraReader's own updater, including the
+  updater of older versions) must never wait for ever for a copy of AuraReader
+  that is still open - for example one that is showing a "Save?" question.
+  It is given up to 20 seconds to close by itself, then it is ended. }
+procedure EndRunningAuraReader;
+var
+  ExePath, Escaped: String;
+  ResultCode, I: Integer;
+begin
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  if not FileExists(ExePath) then
     Exit;
-  StringChangeEx(AppDir, #39, #39 + #39, True);
-  Log('AuraReader updater: stopping any copy running from ' + AppDir);
-  // Get-CimInstance reports the program's path even for 64-bit programs when this
-  // (32-bit) installer asks through a 32-bit PowerShell.
-  Script := '$d=' + #39 + AppDir + '\' + #39 + '; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
-  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + Script + '"';
-  if IsWin64 then
-    PowerShellExe := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe')
-  else
-    PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
-  if (not Exec(PowerShellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+  for I := 1 to 20 do
   begin
-    Log('PowerShell could not stop AuraReader, using taskkill instead');
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if not IsAuraReaderRunning(ExePath) then
+      Exit;
+    Sleep(1000);
   end;
-  Sleep(1500);   // let Windows release the files
+  Escaped := ExePath;
+  StringChange(Escaped, '''', '''''');
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $_.Path -eq ''' + Escaped + ''' } | Stop-Process -Force"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  if ShouldRelaunch then
-    StopRunningAuraReader;
   Result := '';
+  if WizardSilent then
+    EndRunningAuraReader;
 end;

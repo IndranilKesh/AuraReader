@@ -36,6 +36,13 @@ FADE_SECONDS = 0.035         # soft start and end, no clicks
 BEEP_VOLUME = 0.22           # 0.0 - 1.0 of full scale: deliberately quiet
 BEEP_INTERVAL_SECONDS = 2.0  # time from the start of one beep to the next
 
+# The short "cue" beep that confirms the Grab Action Key was pressed (1.2):
+# higher and shorter than the progress beep, so the two cannot be confused.
+CUE_FREQUENCY_HZ = 1046
+CUE_SECONDS = 0.08
+CUE_FADE_SECONDS = 0.02
+CUE_VOLUME = 0.25
+
 
 def make_beep_wav(frequency=BEEP_FREQUENCY_HZ, seconds=BEEP_SECONDS,
                   fade=FADE_SECONDS, volume=BEEP_VOLUME, rate=SAMPLE_RATE) -> bytes:
@@ -81,6 +88,7 @@ class BeepPlayer:
         self._play = play or _play_with_winsound
         self._interval = interval
         self._wav = None
+        self._cue_wav = None
         self._lock = threading.Lock()
         self._stop_event = None
         self._thread = None
@@ -112,6 +120,20 @@ class BeepPlayer:
             self._stop_event = None
             self._thread = None
 
+    def cue(self) -> None:
+        """Plays ONE short confirmation beep (does not touch the repeating
+        beep's state). Returns at once; the sound plays on its own thread."""
+        with self._lock:
+            if self._cue_wav is None:
+                self._cue_wav = make_beep_wav(CUE_FREQUENCY_HZ, CUE_SECONDS, CUE_FADE_SECONDS, CUE_VOLUME)
+            wav = self._cue_wav
+        def _play_once():
+            try:
+                self._play(wav)
+            except Exception:
+                pass
+        threading.Thread(target=_play_once, name="AuraReaderCue", daemon=True).start()
+
     def _run(self, stop_event, wav) -> None:
         while not stop_event.is_set():
             try:
@@ -137,3 +159,7 @@ def stop() -> None:
 
 def is_running() -> bool:
     return _player.is_running()
+
+
+def cue() -> None:
+    _player.cue()

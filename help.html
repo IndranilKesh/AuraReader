@@ -107,6 +107,18 @@ Keep the API key private. It can be viewed, regenerated, or revoked through Goog
 <p>A PDF exported in OCR format carries a hidden copy of its OCR'd pages inside the file. Reopening it in AuraReader - from View Saved Documents, Open Document, or after receiving it from someone else - shows it immediately with its headings, lists, tables and links, with no OCR and no page range screen. A typed (non-scanned) PDF is likewise shown directly from its own text, in both Online and Offline Mode; only scanned or handwritten pages are sent to OCR. AuraReader also checks that a PDF's built-in text is trustworthy: some PDFs - Bengali PDFs made with older fonts are a common example - look perfect on screen but contain scrambled text underneath (vowel signs out of order, stray symbols). Those pages are recognised and read with OCR instead. In Offline Mode this uses Tesseract, so set the OCR language (for example Bengali) under Preference.</p>
 <p>Press Ctrl+S to save the current document as HTML, PDF, Word (.docx), or plain text. Saved documents can later be reopened without performing OCR again. A document originally opened from a PDF or from image files can be exported to Word the same way - both use the same export.</p>
 
+<h2>Bookmarks and the Grab Action Key</h2>
+<p>The Grab Action Key is the key to the left of the 1 on the number row (the grave accent or backtick key). It starts a layer of quick commands: press it, and you hear one short beep; then within four seconds press one letter. Press Escape, or the Grab Action Key again, to cancel. Because a letter only works right after the Grab Action Key, none of this conflicts with your screen reader or the other shortcuts.</p>
+<table>
+<tr><th>Keys</th><th>Action</th></tr>
+<tr><td>Grab Action Key, then A</td><td>Add a bookmark at the line where your reading cursor is. The name box already contains the first words at your cursor and is read by your screen reader, so you can hear which line was captured. Press Enter to keep those words as the name, or type your own name over them, then choose Save.</td></tr>
+<tr><td>Grab Action Key, then B</td><td>Show the bookmarks of the open document. Choose one and press Enter (or double-click it) to jump to it: the cursor lands on the line of the bookmark, on its page, and your screen reader reads it. Alt+N and Alt+P can be used again and again.</td></tr>
+<tr><td>Grab Action Key, then D</td><td>Delete a bookmark. Choose it in the list, then choose Delete and confirm.</td></tr>
+<tr><td>Alt+N</td><td>Go to the next bookmark after your reading position.</td></tr>
+<tr><td>Alt+P</td><td>Go to the previous bookmark before your reading position.</td></tr>
+</table>
+<p>Bookmarks are stored inside the file itself, in an HTML save or in a PDF exported in OCR format. When you send that file to someone, they see every bookmark you made when they open it in AuraReader. If you add a bookmark before saving (for example in a document opened in Offline Mode), it is kept only for this session until you save the document with Save/Export Document as an HTML save or as an OCR format PDF; when you close the document, AuraReader asks whether to save it with your bookmarks. Word and plain text exports cannot be reopened in AuraReader, so they do not carry bookmarks. If a bookmark cannot be written into the file (for example because another program has the PDF open), AuraReader tells you and keeps the bookmark until you close the document.</p>
+
 <h2>Saving Images as a PDF: OCRed PDF or Original PDF</h2>
 <p>When a document made from photos or image files is saved or exported as PDF, AuraReader first asks which kind of PDF to make. The choice list has two items:</p>
 <ul>
@@ -117,7 +129,7 @@ Keep the API key private. It can be viewed, regenerated, or revoked through Goog
 <p>An Original PDF can take a few seconds per page; AuraReader announces its progress. When it is finished, a quality report is announced and shown, with one line per page: whether it looks good or needs checking, what was done to it (cut out, straightened, turned upright) and how clearly its text could be read. A page needing a second look is named with the reason, for example a photo that is too blurry to read small print, or a page whose orientation could not be confirmed because it has very little text. This report lets you judge the result without asking a sighted colleague. An Original PDF contains pictures of the pages, so it has no selectable or screen-reader text; use the OCRed PDF for that.</p>
 
 <h2>Checking for Updates</h2>
-<p>AuraReader can check GitHub for a newer version. By default this happens automatically a few seconds after the application starts; if a newer version is found, a dialog reports the new version number and offers a button to open the download page. This automatic check can be turned off from the Menu's "Automatically Check for Updates on Startup" checkbox. A manual check is always available from the Menu's "Check for Updates..." item, regardless of that setting.</p>
+<p>AuraReader can check GitHub for a newer version. By default this happens automatically a few seconds after the application starts; if a newer version is found, a dialog reports the new version number and what is new, and asks whether to install it. If you choose Yes, AuraReader first asks about any unsaved work, then downloads the update (in Beep Mode you hear a soft beep while it downloads), checks it, closes itself and starts again as the new version. If the update cannot be installed automatically, AuraReader offers to open the download page instead. If a problem happens, the installer's log is in the folder %TEMP%\AuraReader-update. This automatic check can be turned off from the Menu's "Automatically Check for Updates on Startup" checkbox. A manual check is always available from the Menu's "Check for Updates..." item, regardless of that setting.</p>
 
 <h2>Asking Questions About a Document</h2>
 <p>Press Ctrl+Q to ask questions about the currently opened document. Questions may be phrased in natural language, and AuraReader will attempt to provide a direct answer based on the document content.</p>
@@ -144,6 +156,8 @@ Keep the API key private. It can be viewed, regenerated, or revoked through Goog
 <tr><td>Ctrl+W</td><td>Close document</td></tr>
 <tr><td>Ctrl+Q</td><td>Ask a question about the document</td></tr>
 <tr><td>F7</td><td>Report OCR progress</td></tr>
+<tr><td>Grab Action Key (left of 1), then A / B / D</td><td>Add a bookmark / show bookmarks / delete a bookmark</td></tr>
+<tr><td>Alt+N / Alt+P</td><td>Next bookmark / previous bookmark</td></tr>
 <tr><td>Alt+F4</td><td>Exit AuraReader</td></tr>
 </table>
 

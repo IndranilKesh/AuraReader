@@ -47,6 +47,7 @@ import os
 import re
 import time
 
+import bookmarks as bookmarks_module
 import config_manager
 
 SAVED_SUBFOLDER_NAME = "Saved Documents"
@@ -294,7 +295,8 @@ def _extract_embedded_payload(file_html: str) -> dict:
     return json.loads(match.group(1))
 
 
-def save_document(pdf_path: str, range_from: int, range_to: int, pages_html: dict, display_name: str) -> str:
+def save_document(pdf_path: str, range_from: int, range_to: int, pages_html: dict, display_name: str,
+                  bookmarks: list = None) -> str:
     """Writes the OCR'd pages to a standalone .html file in the saved
     sub-folder next to the app itself, and records/updates it in the
     central index. Returns the full path written.
@@ -327,6 +329,7 @@ def save_document(pdf_path: str, range_from: int, range_to: int, pages_html: dic
         "range_to": range_to,
         "pages": {str(k): v for k, v in pages_html.items()},
         "saved_at": time.time(),
+        "bookmarks": bookmarks_module.clean_bookmarks(bookmarks or []),
     }
     with open(dest, "w", encoding="utf-8") as f:
         f.write(_build_viewable_html(payload))
@@ -345,7 +348,8 @@ def save_document(pdf_path: str, range_from: int, range_to: int, pages_html: dic
     return dest
 
 
-def export_document(pages_html: dict, display_name: str, fmt: str, pdf_path: str = None) -> str:
+def export_document(pages_html: dict, display_name: str, fmt: str, pdf_path: str = None,
+                    bookmarks: list = None) -> str:
     """Exports the given OCR'd pages to a standalone .pdf or .txt file,
     written into the same folder save_document() uses (the user's
     chosen folder if one is set, the default AppData folder otherwise -
@@ -386,7 +390,7 @@ def export_document(pages_html: dict, display_name: str, fmt: str, pdf_path: str
         counter += 1
 
     if fmt == "pdf":
-        export_formats.to_accessible_pdf(pages_html, dest, title=display_name)
+        export_formats.to_accessible_pdf(pages_html, dest, title=display_name, bookmarks=bookmarks)
     elif fmt == "docx":
         export_formats.to_docx(pages_html, dest, title=display_name)
     else:

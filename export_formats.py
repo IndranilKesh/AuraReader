@@ -54,6 +54,7 @@ it duplicates the one small HTML-unwrapping step it needs
 and testable completely on its own.
 """
 
+import bookmarks as bookmarks_module
 import html as html_lib
 import json
 import re
@@ -320,7 +321,7 @@ def _runs_to_reportlab_markup(runs) -> str:
     return " ".join(parts).strip()
 
 
-def to_accessible_pdf(pages_html: dict, output_path: str, title: str = "Document") -> None:
+def to_accessible_pdf(pages_html: dict, output_path: str, title: str = "Document", bookmarks: list = None) -> None:
     """
     Builds a REAL, selectable-text PDF from the OCR'd pages, meant to
     be shared with sighted readers (or opened in any PDF-capable
@@ -565,10 +566,10 @@ def to_accessible_pdf(pages_html: dict, output_path: str, title: str = "Document
     doc.afterFlowable = _after_flowable
     doc.build(story)
 
-    _embed_pages_payload(output_path, pages_html, title)
+    _embed_pages_payload(output_path, pages_html, title, bookmarks)
 
 
-def _embed_pages_payload(pdf_path: str, pages_html: dict, title: str) -> None:
+def _embed_pages_payload(pdf_path: str, pages_html: dict, title: str, bookmarks: list = None) -> None:
     """Embeds the exact pages_html this PDF was just built from as a
     hidden attached file inside the PDF itself (PyMuPDF's embedded-file
     support - the same mechanism a PDF uses for a genuine file
@@ -599,6 +600,9 @@ def _embed_pages_payload(pdf_path: str, pages_html: dict, title: str) -> None:
         payload = {
             "title": title,
             "pages": {str(k): v for k, v in pages_html.items()},
+            # Bookmarks travel with the file so a recipient gets them too
+            # (see bookmarks.py).
+            "bookmarks": bookmarks_module.clean_bookmarks(bookmarks or []),
         }
         blob = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 

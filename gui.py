@@ -18,6 +18,7 @@ Design notes for accessibility:
 """
 
 import ctypes
+import functools
 import html as html_lib
 import json
 import os
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 import webbrowser
 
@@ -40,6 +42,7 @@ import saved_documents
 import pdf_processor
 import audio_announcer
 import beep_player
+import bookmarks
 import update_checker
 from pdf_processor import PDFDocument, ImageDocument, IMAGE_EXTENSIONS
 from gemini_ocr import ocr_batch_to_html, ask_about_document
@@ -99,6 +102,35 @@ def _bundled_resource_path(filename: str) -> str:
 _NVDA_CANCEL = None          # None = not looked up yet, False = not available
 
 
+def _log_note(topic: str, text: str) -> None:
+    """One diagnostic line in error.log (so a problem on the person's PC can be read afterwards)."""
+    try:
+        with open(os.path.join(config_manager.get_config_dir(), "error.log"), "a", encoding="utf-8") as f:
+            f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')}  {topic}: {text}\n")
+    except Exception:
+        pass
+
+
+def _log_speech_note(text: str) -> None:
+    _log_note("speech interruption", text)
+
+
+def _bookmark_guard(fn):
+    """A bookmark command must never fail silently: if anything goes wrong it
+    is written to error.log with full details and the person is told."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return fn(self, *args, **kwargs)
+        except Exception:
+            _log_note("bookmarks", f"{fn.__name__} failed:\n{traceback.format_exc()}")
+            try:
+                self.announce("The bookmark command could not be completed. Details are in error.log.", interrupt=True)
+            except Exception:
+                pass
+    return wrapper
+
+
 def _nvda_cancel_speech():
     """Tells NVDA to stop whatever it is saying right now.
 
@@ -106,29 +138,52 @@ def _nvda_cancel_speech():
     is already playing. So without this, a message that answers a shortcut
     (for example "Showing page 3 of 5") is heard only after NVDA has finished
     reading the current line - which sounds as if the shortcut did nothing.
-    Uses the same nvdaControllerClient.dll the app already ships with; if it
-    is not there, or NVDA is not running, this quietly does nothing."""
+    Uses nvdaController_cancelSpeech from nvdaControllerClient.dll (looked for
+    in every place the DLL may be, under either of its usual names); only if
+    that is not found does it try a cancel function of nvda_speech.py. What it
+    found (or that nothing was found) is written once to error.log. If NVDA
+    is not running it quietly does nothing."""
     global _NVDA_CANCEL
     if _NVDA_CANCEL is None:
         _NVDA_CANCEL = False
+        found = "nothing found - speech cannot be interrupted"
         try:
-            for attr in ("cancel_speech", "cancel"):
-                fn = getattr(nvda_speech, attr, None)
-                if callable(fn):
-                    _NVDA_CANCEL = fn
-                    break
-            if _NVDA_CANCEL is False and sys.platform == "win32":
-                name = "nvdaControllerClient.dll"
-                candidates = [_bundled_resource_path(name),
-                              os.path.join(os.path.dirname(os.path.abspath(sys.executable)), name),
-                              os.path.join(os.path.dirname(os.path.abspath(__file__)), name)]
-                for path in candidates:
-                    if os.path.isfile(path):
-                        dll = ctypes.WinDLL(path)
-                        _NVDA_CANCEL = dll.nvdaController_cancelSpeech
+            if sys.platform == "win32":
+                dirs = []
+                for d in (os.path.dirname(_bundled_resource_path("nvdaControllerClient.dll")),
+                          getattr(sys, "_MEIPASS", None),
+                          os.path.dirname(os.path.abspath(sys.executable)),
+                          os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "_internal"),
+                          os.path.dirname(os.path.abspath(__file__)),
+                          os.getcwd()):
+                    if d and d not in dirs:
+                        dirs.append(d)
+                for d in dirs:
+                    for name in ("nvdaControllerClient.dll", "nvdaControllerClient64.dll"):
+                        path = os.path.join(d, name)
+                        if os.path.isfile(path):
+                            try:
+                                dll = ctypes.WinDLL(path)
+                                _NVDA_CANCEL = dll.nvdaController_cancelSpeech
+                                found = f"using {path}"
+                            except Exception as ex:
+                                found = f"could not use {path} ({type(ex).__name__}: {ex})"
+                            break
+                    if _NVDA_CANCEL:
                         break
-        except Exception:
+                if not _NVDA_CANCEL and found.startswith("nothing"):
+                    found += " (looked in: " + "; ".join(dirs) + ")"
+            if not _NVDA_CANCEL:
+                for attr in ("cancel_speech", "cancel"):
+                    fn = getattr(nvda_speech, attr, None)
+                    if callable(fn):
+                        _NVDA_CANCEL = fn
+                        found = f"using nvda_speech.{attr}"
+                        break
+        except Exception as ex:
             _NVDA_CANCEL = False
+            found = f"lookup failed ({type(ex).__name__}: {ex})"
+        _log_speech_note(found)
     if _NVDA_CANCEL:
         try:
             _NVDA_CANCEL()
@@ -243,6 +298,123 @@ _CONTINUOUS_SCRIPT = """<script>
         el.hidden = !text;
     };
 
+    // ---- Bookmarks (see bookmarks.py) ----
+    // Where is the reading cursor? Returns {page, offset, context, n} as JSON
+    // text (or "null"): the page, how many characters of text come before the
+    // cursor on that page, and the few words there. n changes every time, so
+    // two reports are never the same address.
+    window.arCaretJson = function () {
+        var info = null;
+        try {
+            var sel = window.getSelection();
+            var node = sel && sel.rangeCount ? sel.anchorNode : null;
+            var off = node ? sel.anchorOffset : 0;
+            var holder = node;
+            if (!holder && document.activeElement && document.activeElement.hasAttribute &&
+                document.activeElement.hasAttribute('data-ar-off')) {
+                holder = document.activeElement; node = holder; off = 0;
+            }
+            var sec = holder;
+            while (sec && !(sec.nodeType === 1 && sec.hasAttribute && sec.hasAttribute('data-ar-page'))) {
+                sec = sec.parentNode;
+            }
+            if (sec) {
+                var rng = document.createRange();
+                rng.setStart(sec, 0);
+                rng.setEnd(node, off);
+                var offset = rng.toString().length;
+                var text = sec.textContent || '';
+                var context = text.substr(offset, 120).replace(/\\s+/g, ' ').trim();
+                if (!context) { context = text.substr(Math.max(0, offset - 80), 80).replace(/\\s+/g, ' ').trim(); }
+                window.__arCaretSeq = (window.__arCaretSeq || 0) + 1;
+                info = { page: parseInt(sec.getAttribute('data-ar-page'), 10), offset: offset,
+                         context: context.substr(0, 80), n: window.__arCaretSeq };
+            }
+        } catch (e) { info = null; }
+        return info ? JSON.stringify(info) : 'null';
+    };
+    // Fallback for when the app cannot read the answer directly.
+    window.arReportCaret = function () {
+        var json = window.arCaretJson();
+        window.location.href = 'navcmd:bmcaret:' + (json === 'null' ? 'none' : encodeURIComponent(json));
+    };
+
+    // Puts the reading cursor at a saved position on page n. A tiny, named,
+    // focusable marker is placed at the exact spot and given the focus: that
+    // is what a screen reader reliably follows (the same thing a "skip to"
+    // anchor does), and "Down arrow" then continues from that very line.
+    // The marker holds no text, so it never changes any page text or offsets.
+    function arClearMarker() {
+        var old = document.getElementById('ar-bm-marker');
+        if (old && old.parentNode) {
+            var parent = old.parentNode;
+            parent.removeChild(old);
+            parent.normalize();
+        }
+    }
+    function arPlaceAt(n, offset, label) {
+        var el = document.getElementById('ar-page-' + n);
+        if (!el) { return false; }
+        reported = String(n);
+        try {
+            var current = document.getElementById('ar-bm-marker');
+            if (current && current.getAttribute('data-ar-n') === String(n) &&
+                current.getAttribute('data-ar-off') === String(offset) && document.activeElement === current) {
+                return true;            // a repeat call and already there: do nothing, so nothing is read twice
+            }
+            arClearMarker();
+            var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+            var remaining = Math.max(0, offset), node = null, last = null, target = null, at = 0;
+            while ((node = walker.nextNode())) {
+                last = node;
+                if (remaining <= node.nodeValue.length) { target = node; at = remaining; break; }
+                remaining -= node.nodeValue.length;
+            }
+            if (!target && last) { target = last; at = last.nodeValue.length; }
+            if (!target) { return window.arGoto(n); }
+            var marker = document.createElement('span');
+            marker.id = 'ar-bm-marker';
+            marker.setAttribute('tabindex', '-1');
+            marker.setAttribute('role', 'group');
+            marker.setAttribute('aria-label', label || 'Bookmark');
+            marker.setAttribute('data-ar-n', String(n));
+            marker.setAttribute('data-ar-off', String(offset));
+            marker.setAttribute('data-ar-off-marker', '1');
+            marker.style.cssText = 'display:inline-block;width:0;height:0;overflow:hidden;outline:none;';
+            var parent = target.parentNode;
+            if (at <= 0) { parent.insertBefore(marker, target); }
+            else if (at >= target.nodeValue.length) { parent.insertBefore(marker, target.nextSibling); }
+            else { var rest = target.splitText(at); parent.insertBefore(marker, rest); }
+            marker.focus({ preventScroll: true });
+            var sel = window.getSelection(), rng = document.createRange();
+            rng.setStartAfter(marker); rng.collapse(true);
+            sel.removeAllRanges(); sel.addRange(rng);
+            if (marker.scrollIntoView) { marker.scrollIntoView({ block: 'center' }); }
+        } catch (e) { return window.arGoto(n); }
+        return true;
+    }
+    // After the jump, the first focus the page receives (Windows handing focus
+    // back once a dialog closes) runs arGoto and would pull the cursor to the
+    // top of the page. For three seconds, if that is what happened, put the
+    // cursor back on the bookmarked line. Anything else (the person moving
+    // with the arrow keys) is left alone. Explicit page navigation clears it.
+    window.__arPin = null;
+    window.arGotoOffset = function (n, offset, label) {
+        var ok = arPlaceAt(n, offset, label);
+        window.__arPin = { n: n, offset: offset, label: label, until: Date.now() + 3000 };
+        return ok;
+    };
+    setInterval(function () {
+        var pin = window.__arPin;
+        if (!pin) { return; }
+        if (Date.now() > pin.until) { window.__arPin = null; return; }
+        var sec = document.getElementById('ar-page-' + pin.n);
+        var sel = window.getSelection();
+        var displaced = sec && ((document.activeElement === sec && sel.anchorNode === sec) ||
+                                document.activeElement === document.body || !sel.rangeCount);
+        if (displaced) { arPlaceAt(pin.n, pin.offset, pin.label); }
+    }, 200);
+
     window.arGoto(__TARGET__);
     window.addEventListener('focus', function once() {
         window.removeEventListener('focus', once);
@@ -328,6 +500,9 @@ def build_page_html(page_number: int, total_requested: int, fragment_html: str, 
     // same way a native Windows menu bar distinguishes "tap Alt to open
     // the menu" from "hold Alt as a modifier for a shortcut".
     var altIsBareTap = false;
+    // Called by the app after it swallowed the key that followed Alt (Alt+N /
+    // Alt+P): the coming Alt release is then not a bare tap.
+    window.arCancelAltTap = function () { altIsBareTap = false; };
 
     document.addEventListener('keydown', function (e) {
         var ctrl = e.ctrlKey, alt = e.altKey, shift = e.shiftKey;
@@ -346,6 +521,38 @@ def build_page_html(page_number: int, total_requested: int, fragment_html: str, 
             // the pending "open menu" decision and let this combination
             // proceed completely untouched.
             altIsBareTap = false;
+        }
+
+        // Alt+N / Alt+P: next / previous bookmark (fallback for when the
+        // system-level hook is not running).
+        if (alt && !ctrl && !shift && (key === 'n' || key === 'p')) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.location.href = (key === 'n') ? 'navcmd:bmnext' : 'navcmd:bmprev';
+            return;
+        }
+
+        // Grab Action Key (the key left of 1) - the layered command key.
+        // The system-level hook (see _DocumentKeyHook) normally handles it
+        // first; this is the fallback for when that hook is not running.
+        // Press it, then within 4 seconds A, B or D (Esc cancels).
+        if (window.__arGrabUntil && Date.now() < window.__arGrabUntil) {
+            if (key === 'shift' || key === 'control' || key === 'alt' || key === 'capslock' || key === 'meta') { return; }
+            if (!ctrl && !alt) {
+                window.__arGrabUntil = 0;
+                e.preventDefault();
+                e.stopPropagation();
+                var letter = (key === 'a' || key === 'b' || key === 'd') ? key : ((key === 'escape' || e.code === 'Backquote') ? 'esc' : 'other');
+                window.location.href = 'navcmd:grabkey:' + letter;
+                return;
+            }
+        }
+        if (e.code === 'Backquote' && !ctrl && !alt && !shift) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.__arGrabUntil = Date.now() + 4000;
+            window.location.href = 'navcmd:grabstart';
+            return;
         }
 
         // Ctrl+Shift+Page Up/Down for first/last: NOT Ctrl+Home/Ctrl+End.
@@ -671,7 +878,7 @@ class _DocumentKeyHook:
                 try:
                     if n_code == 0 and w_param in (self.WM_KEYDOWN, self.WM_SYSKEYDOWN):
                         kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                        if not (kb.flags & self.LLKHF_INJECTED) and self._on_key(kb.vkCode):
+                        if not (kb.flags & self.LLKHF_INJECTED) and self._on_key(kb.vkCode, kb.scanCode):
                             return 1          # consumed: nobody else sees this key press
                 except Exception:
                     pass
@@ -722,12 +929,77 @@ class _DocumentKeyHook:
             return False
         return True
 
-    def _on_key(self, vk):
+    # The Grab Action Key is the PHYSICAL key left of the 1 (scan code 0x29),
+    # so it is the same key on every keyboard layout.
+    GRAB_SCAN_CODE = 0x29
+    # Keys that only modify other keys: they must not end a pending grab action.
+    _MODIFIER_VKS = {0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x14, 0x5B, 0x5C}
+
+    def _grab_action(self, vk, scan, ctrl, shift):
+        """The layered command key. Returns None when this key press has
+        nothing to do with it, otherwise True/False = swallow/pass on."""
+        f = self._frame
+        is_grab_key = (scan == self.GRAB_SCAN_CODE and not ctrl and not shift)
+        if f._grab_layer_active():
+            if vk in self._MODIFIER_VKS or ctrl:
+                return None             # a modifier or a normal Ctrl shortcut: handled as usual, layer stays
+            if not self._should_act():
+                return None
+            now = time.monotonic()
+            if now - self._last.get(("grab", vk), 0.0) < self.REPEAT_GAP:
+                return True
+            self._last[("grab", vk)] = now
+            if is_grab_key:
+                key = "esc"             # the Grab Action Key again cancels
+            else:
+                key = {ord("A"): "a", ord("B"): "b", ord("D"): "d", 0x1B: "esc"}.get(vk, "other")
+            f._grab_disarm()            # at once, before the GUI thread gets to it
+            f._mark_user_command()
+            wx.CallAfter(f.grab_command, key)
+            return True
+        if is_grab_key and self._should_act() and f.grab_layer_available():
+            now = time.monotonic()
+            if now - self._last.get(("grab", vk), 0.0) < self.REPEAT_GAP:
+                return True
+            self._last[("grab", vk)] = now
+            f._grab_arm()               # at once, so a fast second key is not missed
+            f._mark_user_command()
+            wx.CallAfter(f._grab_cue)
+            return True
+        return None
+
+    def _bookmark_step_action(self, vk, ctrl, shift, alt):
+        """Alt+N / Alt+P: next / previous bookmark. Returns None if this key
+        press is not one of those, otherwise True (swallowed)."""
+        if not alt or ctrl or shift or vk not in (ord("N"), ord("P")):
+            return None
+        if self._key_down(self.VK_INSERT):
+            return None
+        f = self._frame
+        if not self._should_act() or not f.grab_layer_available():
+            return None
+        now = time.monotonic()
+        if now - self._last.get(("bm", vk), 0.0) < self.REPEAT_GAP:
+            return True
+        self._last[("bm", vk)] = now
+        f._mark_user_command()
+        # The key after Alt is swallowed here, so the page must not mistake
+        # the coming Alt release for a bare Alt tap (which opens the menu).
+        wx.CallAfter(f.bookmark_step, 1 if vk == ord("N") else -1, True)
+        return True
+
+    def _on_key(self, vk, scan=None):
         ctrl = self._key_down(self.VK_CONTROL)
         shift = self._key_down(self.VK_SHIFT)
         alt = self._key_down(self.VK_MENU)
+        step = self._bookmark_step_action(vk, ctrl, shift, alt)
+        if step is not None:
+            return step
         if alt or self._key_down(self.VK_INSERT):
             return False        # Alt+... belongs to Windows; Insert is NVDA's own key
+        grab = self._grab_action(vk, scan, ctrl, shift)
+        if grab is not None:
+            return grab
         action = self._action_for(vk, ctrl, shift)
         if action is None or not self._should_act():
             return False
@@ -1013,6 +1285,109 @@ class OcrLanguageDialog(wx.Dialog):
         return "+".join(selected) if selected else "eng"
 
 
+class AddBookmarkDialog(wx.Dialog):
+    """Asks for a name for a new bookmark (Grab Action Key, then A)."""
+
+    def __init__(self, parent, page: int, context: str = ""):
+        super().__init__(parent, title="Add Bookmark", size=(420, 220))
+        panel = wx.Panel(self)
+        vbox = wx.BoxSizer(wx.VERTICAL)
+        where = f"Page {page}" + (f': "{context[:50].rstrip()}"' if context else "")
+        vbox.Add(wx.StaticText(panel, label=where), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        vbox.Add(wx.StaticText(panel, label="Bookmark &name:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.name_ctrl = wx.TextCtrl(panel, name="Bookmark name")
+        self.name_ctrl.SetName("Bookmark name")
+        self.name_ctrl.SetMaxLength(bookmarks.MAX_NAME_LENGTH)
+        # Pre-filled (and selected) with the words at the cursor: a screen
+        # reader reads them when the box opens, so the person hears which line
+        # was captured. Typing replaces them; Enter keeps them as the name.
+        suggestion = re.sub(r"\s+", " ", context or "").strip()[:40].rstrip()
+        if suggestion:
+            self.name_ctrl.SetValue(suggestion)
+            self.name_ctrl.SelectAll()
+        vbox.Add(self.name_ctrl, 0, wx.EXPAND | wx.ALL, 10)
+        btn_sizer = wx.StdDialogButtonSizer()
+        save_btn = wx.Button(panel, wx.ID_OK, "Save")
+        cancel_btn = wx.Button(panel, wx.ID_CANCEL, "Cancel")
+        btn_sizer.AddButton(save_btn)
+        btn_sizer.AddButton(cancel_btn)
+        btn_sizer.Realize()
+        vbox.Add(btn_sizer, 0, wx.ALIGN_CENTER | wx.ALL, 10)
+        panel.SetSizer(vbox)
+        save_btn.SetDefault()
+        self.name_ctrl.SetFocus()
+
+    def get_name(self) -> str:
+        """The typed name; empty means 'use the default' (see bookmarks.new_bookmark)."""
+        return self.name_ctrl.GetValue().strip()
+
+
+class BookmarkListDialog(wx.Dialog):
+    """The document's bookmarks in reading order. In the normal mode Enter
+    (or Go to) jumps to the chosen one; in delete mode the Delete button
+    (after a yes/no question) removes the chosen one and the list stays open
+    for more."""
+
+    def __init__(self, parent, items: list, delete_mode: bool = False):
+        title = "Delete Bookmark" if delete_mode else "Bookmarks"
+        super().__init__(parent, title=title, size=(480, 340))
+        self._delete_mode = delete_mode
+        self._items = bookmarks.sorted_bookmarks(list(items))
+        panel = wx.Panel(self)
+        vbox = wx.BoxSizer(wx.VERTICAL)
+        label = "Choose the bookmark to delete:" if delete_mode else "&Bookmarks:"
+        vbox.Add(wx.StaticText(panel, label=label), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.list_box = wx.ListBox(panel, name="Bookmarks")
+        self.list_box.SetName("Bookmarks")
+        vbox.Add(self.list_box, 1, wx.EXPAND | wx.ALL, 10)
+        btn_sizer = wx.StdDialogButtonSizer()
+        if delete_mode:
+            self.action_btn = wx.Button(panel, wx.ID_ANY, "&Delete")
+            self.action_btn.Bind(wx.EVT_BUTTON, self._on_delete)
+            btn_sizer.AddButton(self.action_btn)
+            close_btn = wx.Button(panel, wx.ID_CANCEL, "Close")
+            btn_sizer.AddButton(close_btn)
+        else:
+            self.action_btn = wx.Button(panel, wx.ID_OK, "&Go to")
+            btn_sizer.AddButton(self.action_btn)
+            close_btn = wx.Button(panel, wx.ID_CANCEL, "Close")
+            btn_sizer.AddButton(close_btn)
+            self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, lambda e: self.EndModal(wx.ID_OK))
+        btn_sizer.Realize()
+        vbox.Add(btn_sizer, 0, wx.ALIGN_CENTER | wx.ALL, 10)
+        panel.SetSizer(vbox)
+        self.action_btn.SetDefault()
+        self._refresh(0)
+        self.list_box.SetFocus()
+
+    def _refresh(self, select: int):
+        self.list_box.Set([bookmarks.describe(b) for b in self._items])
+        if self._items:
+            self.list_box.SetSelection(max(0, min(select, len(self._items) - 1)))
+        self.action_btn.Enable(bool(self._items))
+
+    def _on_delete(self, event):
+        index = self.list_box.GetSelection()
+        if index == wx.NOT_FOUND:
+            return
+        bm = self._items[index]
+        answer = wx.MessageBox(f'Delete the bookmark "{bm["name"]}"?', "Delete Bookmark",
+                               wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION, self)
+        if answer != wx.YES:
+            return
+        del self._items[index]
+        self._refresh(index)
+        if not self._items:
+            self.EndModal(wx.ID_CANCEL)
+
+    def get_chosen(self):
+        index = self.list_box.GetSelection()
+        return self._items[index] if index != wx.NOT_FOUND else None
+
+    def get_remaining(self) -> list:
+        return list(self._items)
+
+
 class GoToPageDialog(wx.Dialog):
     """Prompts for a page number and jumps straight to it.
 
@@ -1135,9 +1510,32 @@ WHATS_NEW_TITLE = f"What's New in {APP_TITLE} {APP_VERSION}"
 WHATS_NEW_TEXT = """What's new in AuraReader version 1.2.0
 
 New in 1.2.0
-- Beep Mode: while AuraReader processes the first page of a document, it now plays a soft beep every couple of seconds, so you know it is working. The beeps stop as soon as the first page appears.
-- Beep Mode is now the default. In the Progress Report list next to the Open Document button, you can choose Beep Mode, Voice Mode or Text Mode. The same choice is in Menu, Preference, Progress Report. If you chose Voice Mode or Text Mode before, AuraReader keeps your choice.
+
+Beep Mode
+- While AuraReader processes the first page of a document, it plays a soft beep every couple of seconds, so you know it is working. The beeps stop as soon as the first page appears. NVDA stays silent during this time, so nothing talks over the beeps.
+- The same soft beep now plays in the update window while a new version of AuraReader downloads.
+- Beep Mode is the new default. In the Progress Report list next to the Open Document button you can choose Beep Mode, Voice Mode or Text Mode. The same choice is in Menu, Preference, Progress Report. If you chose Voice Mode or Text Mode before, AuraReader keeps your choice.
 - Press F7 at any time to hear how much of the document has been processed.
+
+Bookmarks and the Grab Action Key
+- The Grab Action Key is the key to the left of the 1 (the grave accent or backtick key). Press it and you hear one short beep. Then press one letter within four seconds: A to add a bookmark, B to see the bookmarks and jump to one, D to delete one. Escape cancels.
+- A, add a bookmark: the Add Bookmark box opens with the first words of your line already in the name box and selected, and your screen reader reads them, so you hear which line was captured. Press Enter to keep those words as the name, or type your own name, then choose Save.
+- B, bookmarks: choose a bookmark and press Enter to go to it. The cursor lands on the bookmarked line, on its page, and your screen reader reads it.
+- D, delete: choose a bookmark, choose Delete and confirm.
+- Alt+N goes to the next bookmark and Alt+P to the previous one, from wherever your reading cursor is. They can be used again and again, and they announce which bookmark you reached, for example 2 of 5.
+- Bookmarks are saved inside the file itself, in HTML saves and in PDFs exported in OCR format. Anyone you send the file to sees your bookmarks when they open it in AuraReader.
+- If you close a document whose bookmarks are not saved yet, in any mode including Offline Mode, AuraReader asks whether to save them. Before, bookmarks made in an offline document were lost.
+- When you open a document that has bookmarks, AuraReader tells you how many it has.
+
+Speech
+- Whatever you activate while NVDA is reading, such as changing page or using a bookmark command, is now announced at once and cuts off the current reading. Only background messages, such as OCR progress and OCR complete, still wait their turn.
+- If a bookmark command ever fails, AuraReader now tells you and writes the details to error.log, instead of staying silent.
+
+More reliable updates
+- Updating from inside AuraReader is safer. Before the download starts, AuraReader asks about unsaved work, and then closes itself quickly and without further questions, so the installer is never left waiting for it.
+- AuraReader now tries a second address if the first one is blocked on your network, and retries a download that was interrupted.
+- The update installer writes a log file, setup.log, in the folder %TEMP%\\AuraReader-update, so a problem can be found.
+- Every update is now checked before it is offered: it must be the exact file that was published, and it is verified again on your PC before it is installed.
 
 Fixed in 1.0.3
 - Content visibility: a document now shows on the screen straight away when you open it in a normal-size window. Before, the window looked empty until you maximised it. It also stays visible when you maximise or restore the window.
@@ -1745,6 +2143,14 @@ class MainFrame(wx.Frame):
         self._combined_pages = None
         self._focus_attempts_left = 0        # see _focus_webview_robustly
         self._loaded_from_saved = False      # see _load_saved_document_entry / _maybe_save_before_closing
+        self._bookmarks = []                 # this document's bookmarks (see bookmarks.py)
+        self._bookmark_targets = {}          # saved files that hold them: {path: "html" | "pdf"}
+        self._grab_until = 0.0               # Grab Action Key layer: active until this time
+        self._bookmarks_unsaved = False      # bookmarks that are not yet inside any saved file
+        self._last_jump = None               # (page, offset) of the bookmark we last jumped to
+        self._closing_for_update = False     # True while the updater is about to close the program
+        self._caret_request = "add"          # why the page was asked for the cursor position: add | next | prev
+        self._last_bookmark_step = 0.0
 
         # Fires every 3 seconds (started in start_ocr, stopped in
         # go_to_page/close_current_document/on_close) to speak "Please
@@ -2354,7 +2760,7 @@ class MainFrame(wx.Frame):
         on_close, in case this fires in the narrow window right before
         one of those runs)."""
         if self._ocr_running and self.current_page is None:
-            self.announce("Please wait.")
+            self.announce("Please wait.", background=True)
         else:
             self._please_wait_timer.Stop()
 
@@ -3183,8 +3589,17 @@ class MainFrame(wx.Frame):
         nobody asked for (OCR progress, "Please wait") never interrupt."""
         self._interrupt_until = time.monotonic() + 1.5
 
-    def announce(self, message: str, interrupt: bool = False):
-        """Speak via NVDA controller client if available; always mirror to status bar."""
+    def announce(self, message: str, interrupt=None, background: bool = False):
+        """Speak via NVDA controller client if available; always mirror to status bar.
+
+        Whatever the person has just asked for is spoken AT ONCE: NVDA is told
+        to stop reading first (NVDA's controller only queues new text behind
+        what it is already saying, so without this an answer would be heard
+        only after the current line finished). Only background messages nobody
+        asked for right now - OCR progress, "Please wait", "OCR complete" -
+        pass background=True and wait their turn instead of cutting reading off."""
+        if interrupt is None:
+            interrupt = not background
         if interrupt or time.monotonic() < vars(self).get("_interrupt_until", 0.0):
             _nvda_cancel_speech()
         nvda_speech.speak(message)
@@ -3355,6 +3770,20 @@ class MainFrame(wx.Frame):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def prepare_for_update(self) -> bool:
+        """The person chose to install an update: ask about unsaved work NOW
+        (a document, bookmarks). False means they chose Cancel, so the update
+        must not go ahead. True: from here on, closing the program does not
+        ask anything, so the installer can replace the files."""
+        if not self._maybe_save_before_closing():
+            return False
+        self._closing_for_update = True
+        return True
+
+    def cancel_update_close(self):
+        """The update did not go ahead: closing asks about unsaved work again."""
+        self._closing_for_update = False
+
     def on_check_for_updates(self, event):
         """Check for &Updates... - manual, on-demand check (silent=False,
         so the user always gets SOME result: the update dialog, an
@@ -3468,7 +3897,7 @@ class MainFrame(wx.Frame):
         wx.CallAfter(self._on_answer_ready, question, answer)
 
     def _on_answer_ready(self, question: str, answer: str):
-        self.announce("Answer ready.")
+        self.announce("Answer ready.", background=True)
         self._ask_conversation.append((question, answer))
         _ensure_foreground_for_dialog(self)
         dlg = AskAnswerDialog(self, self._ask_conversation)
@@ -3940,6 +4369,7 @@ class MainFrame(wx.Frame):
         self.pages_html = {}
         self.current_page = None
         self._loaded_from_saved = False
+        self._reset_bookmarks()
         self._ask_conversation = []
         count = self.pdf.page_count
         doc_noun = "Image" if is_image and count == 1 else ("Images" if is_image else "PDF")
@@ -4119,6 +4549,7 @@ class MainFrame(wx.Frame):
         self._current_page_has_indicator = False
         self._combined_pages = None
         self._loaded_from_saved = False
+        self._reset_bookmarks()
         self._ask_conversation = []
         # Explicitly cancel any in-flight aggressive focus-retry sequence
         # (see _focus_webview_robustly) that might otherwise still be
@@ -4178,12 +4609,16 @@ class MainFrame(wx.Frame):
         available from the File menu at any time if the user does want
         to save an offline-processed document, this only skips the
         automatic ask-on-close for it."""
-        if not self.pages_html or self._loaded_from_saved:
+        # Bookmarks that are not inside any saved file yet are the person's own
+        # work too: in every mode, including Offline Mode and a reopened save
+        # whose file could not be written, closing asks first.
+        has_unsaved_bookmarks = bool(self._bookmarks) and self._bookmarks_unsaved
+        if not self.pages_html or (self._loaded_from_saved and not has_unsaved_bookmarks):
             return True
         # Offline-processed PDFs close without asking (see above). A document
         # made from photos always asks: the photos are the person's own
         # work and cannot be reopened as a document later without redoing it.
-        if self._offline_mode and not isinstance(self.pdf, ImageDocument):
+        if self._offline_mode and not isinstance(self.pdf, ImageDocument) and not has_unsaved_bookmarks:
             return True
 
         default_name = saved_documents.default_save_name(self.pdf_path) if self.pdf_path else "Untitled document"
@@ -4196,7 +4631,8 @@ class MainFrame(wx.Frame):
         # exactly the situation this call exists to fix.
         _ensure_foreground_for_dialog(self)
         choice = wx.MessageBox(
-            f'Save "{default_name}" so it can be reopened quickly later?',
+            (f'Save "{default_name}" with your bookmarks, so they are kept?' if has_unsaved_bookmarks
+             else f'Save "{default_name}" so it can be reopened quickly later?'),
             "Save document?",
             wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION,
             self,
@@ -4331,7 +4767,7 @@ class MainFrame(wx.Frame):
 
     def _on_original_progress(self, done: int, total: int):
         if done < total:
-            self.announce(f"Page {done} of {total} prepared.")
+            self.announce(f"Page {done} of {total} prepared.", background=True)
 
     def _on_original_export_done(self, name: str, path, reports, error):
         """Runs on the GUI thread when the background Original PDF export
@@ -4379,13 +4815,21 @@ class MainFrame(wx.Frame):
         this at its default."""
         try:
             if fmt == "html":
-                saved_documents.save_document(self.pdf_path, self.range_from, self.range_to, self.pages_html, name)
+                dest = saved_documents.save_document(
+                    self.pdf_path, self.range_from, self.range_to, self.pages_html, name,
+                    bookmarks=self._bookmarks)
+                self._bookmark_targets[dest] = "html"
+                self._bookmarks_unsaved = False
                 self.announce(f'Saved "{name}". It can be reopened from View Saved Documents.')
             elif fmt == "pdf" and pdf_mode == "original":
                 path, reports = self._export_original_format_pdf(name)
                 self._show_original_report(name, path, reports)
             else:
-                path = saved_documents.export_document(self.pages_html, name, fmt, self.pdf_path)
+                path = saved_documents.export_document(
+                    self.pages_html, name, fmt, self.pdf_path, bookmarks=self._bookmarks)
+                if fmt == "pdf":
+                    self._bookmark_targets[path] = "pdf"
+                    self._bookmarks_unsaved = False
                 kind = {"pdf": "PDF", "docx": "Word document"}.get(fmt, "plain text")
                 self.announce(f'Exported "{name}" as {kind} to {path}.')
         except Exception as ex:
@@ -4616,6 +5060,7 @@ class MainFrame(wx.Frame):
         self._current_page_has_indicator = False
         self._combined_pages = None
         self._loaded_from_saved = True
+        self._load_bookmarks(payload, entry.get("saved_path"), "html")
 
         self.upload_btn.Hide()
         self.view_saved_btn.Hide()
@@ -4625,7 +5070,8 @@ class MainFrame(wx.Frame):
         self._hide_progress_display()
 
         name = payload.get("display_name") or "the saved document"
-        self.announce(f'Opened saved document "{name}", pages {self.range_from} to {self.range_to}.')
+        self.announce(f'Opened saved document "{name}", pages {self.range_from} to {self.range_to}.'
+                      + self._bookmark_open_note())
         if self.range_from is not None:
             self.go_to_page(self.range_from)
 
@@ -4679,6 +5125,7 @@ class MainFrame(wx.Frame):
         self._loaded_from_saved = True
         self._append_range_offset = 0
         self._ask_conversation = []
+        self._load_bookmarks(payload, path, "pdf")
 
         self.upload_btn.Hide()
         self.view_saved_btn.Hide()
@@ -4690,7 +5137,7 @@ class MainFrame(wx.Frame):
         title = payload.get("title") or os.path.splitext(os.path.basename(path))[0] or "the document"
         self.announce(
             f'Opened "{title}", pages {self.range_from} to {self.range_to}. '
-            "Already processed - no OCR needed."
+            "Already processed - no OCR needed." + self._bookmark_open_note()
         )
         if self.range_from is not None:
             self.go_to_page(self.range_from)
@@ -5242,7 +5689,7 @@ class MainFrame(wx.Frame):
                 # complete, without ever repeating "OCR in Progress" or
                 # "Please wait" (those stay exclusive to the recorded
                 # audio clips in this mode).
-                self.announce(f"{self._ocr_progress_percent()} percent.")
+                self.announce(f"{self._ocr_progress_percent()} percent.", background=True)
         else:
             # The first page is already on screen and OCR is continuing
             # in the background for the rest of the range - always
@@ -5302,7 +5749,7 @@ class MainFrame(wx.Frame):
                 self.progress_label.SetLabel(label)
                 self.progress_label.Show()
                 self.Layout()
-                self.announce(spoken)
+                self.announce(spoken, background=True)
             else:
                 done = "OCR complete for the selected range."
                 wx.CallLater(1000, self._refresh_current_page_indicator_if_needed)
@@ -5310,7 +5757,7 @@ class MainFrame(wx.Frame):
                     hint = self._fast_model_hint()
                     if hint:
                         done += " " + hint
-                self.announce(done)
+                self.announce(done, background=True)
 
         # Live-updates the indicator on whatever page you're currently
         # reading, without requiring you to navigate away and back - see
@@ -5495,7 +5942,7 @@ class MainFrame(wx.Frame):
         if self._combined_pages is not None and target_page in self._combined_pages:
             self.web_view.Show()
             self.Layout()
-            self.web_view.RunScript(f"arGoto({int(target_page)});")
+            self.web_view.RunScript(f"window.__arPin = null; arGoto({int(target_page)});")
             wx.CallLater(60, self._focus_after_goto)
             if self._pending_find_term:
                 term, self._pending_find_term = self._pending_find_term, None
@@ -5538,6 +5985,322 @@ class MainFrame(wx.Frame):
             return
         self.current_page = page_num
         self.SetStatusText(f"Showing page {page_num} of {self.range_to}.")
+
+    # ---------------------------------------------- Grab Action Key + bookmarks
+
+    GRAB_LAYER_SECONDS = 4.0
+
+    def _reset_bookmarks(self):
+        self._bookmarks = []
+        self._bookmark_targets = {}
+        self._bookmarks_unsaved = False
+        self._last_jump = None
+        self._grab_until = 0.0
+
+    def _load_bookmarks(self, payload: dict, path, fmt: str):
+        """A saved document or OCR-format PDF was opened: take over every
+        bookmark stored in it (including ones made by whoever sent the file)."""
+        self._bookmarks = bookmarks.clean_bookmarks(payload.get("bookmarks"))
+        self._bookmark_targets = {path: fmt} if path else {}
+        self._bookmarks_unsaved = False
+
+    def _bookmark_open_note(self) -> str:
+        n = len(self._bookmarks)
+        if not n:
+            return ""
+        return (f" {n} bookmark{'s' if n != 1 else ''}. "
+                "Press the Grab Action Key, then B, to see them.")
+
+    # -- the layer itself
+    def grab_layer_available(self) -> bool:
+        return bool(self.pages_html)
+
+    def _grab_layer_active(self) -> bool:
+        return time.monotonic() < self._grab_until
+
+    def _grab_arm(self):
+        self._grab_until = time.monotonic() + self.GRAB_LAYER_SECONDS
+
+    def _grab_disarm(self):
+        self._grab_until = 0.0
+
+    def _grab_cue(self):
+        """Confirms the Grab Action Key with one short beep (nothing is spoken)."""
+        beep_player.cue()
+
+    def grab_layer_start(self):
+        """The Grab Action Key was pressed."""
+        if not self.grab_layer_available():
+            self.announce("Open a document first.")
+            return
+        self._grab_arm()
+        self._grab_cue()
+
+    def _grab_key_from_page(self, letter: str):
+        """The key after the Grab Action Key, reported by the page script."""
+        if not self._grab_layer_active():
+            return
+        self._grab_disarm()
+        self.grab_command(letter)
+
+    def grab_command(self, key: str):
+        """Runs one command of the layer: a, b, d, esc (cancel) or other."""
+        if key == "a":
+            self.grab_add_bookmark()
+        elif key == "b":
+            self.grab_show_bookmarks()
+        elif key == "d":
+            self.grab_delete_bookmark()
+        elif key == "esc":
+            self.announce("Cancelled.", interrupt=True)
+        else:
+            self.announce("Not a grab action. Use A, B or D.", interrupt=True)
+
+    # -- A: add
+    @_bookmark_guard
+    def grab_add_bookmark(self):
+        if not self.pages_html:
+            self.announce("Open a document first.")
+            return
+        self._request_caret("add")
+
+    def _read_caret_sync(self):
+        """Asks the page where the reading cursor is and reads the answer
+        straight back (no address round trip, so nothing can be dropped).
+        Returns (answered, info): answered is False if the app could not get
+        an answer this way; info is a dict or None (no cursor in the page)."""
+        try:
+            result = self.web_view.RunScript("arCaretJson();")
+        except Exception:
+            return False, None
+        if not isinstance(result, tuple) or len(result) != 2:
+            return False, None
+        ok, out = result
+        if not ok or not isinstance(out, str) or not out:
+            return False, None
+        try:
+            data = json.loads(out)
+            if isinstance(data, str):
+                data = json.loads(data)
+        except ValueError:
+            return False, None
+        if data is None:
+            return True, None
+        if isinstance(data, dict) and "page" in data and "offset" in data:
+            return True, data
+        return False, None
+
+    def _request_caret(self, why: str):
+        """Asks the page where the reading cursor is, then does what `why`
+        says (see _handle_caret). If the answer cannot be read directly, the
+        page is asked to send it as a message instead (_on_bookmark_caret)."""
+        self._caret_request = why
+        answered, info = self._read_caret_sync()
+        if answered:
+            self._handle_caret(info)
+            return
+        try:
+            self.web_view.RunScript("arReportCaret();")
+        except Exception:
+            self._handle_caret(None)
+
+    # -- Alt+N / Alt+P: next / previous bookmark
+    @_bookmark_guard
+    def bookmark_step(self, direction: int, from_hook: bool = False):
+        now = time.monotonic()
+        if now - self._last_bookmark_step < 0.25:
+            return                      # the hook and the page both saw one key press
+        self._last_bookmark_step = now
+        if from_hook:
+            try:
+                self.web_view.RunScript("if (window.arCancelAltTap) { arCancelAltTap(); }")
+            except Exception:
+                pass
+        if not self.pages_html:
+            self.announce("Open a document first.")
+            return
+        if not self._bookmarks:
+            self.announce("This document has no bookmarks. Press the Grab Action Key, then A, to add one.")
+            return
+        self._request_caret("next" if direction > 0 else "prev")
+
+    @_bookmark_guard
+    def _step_from(self, info):
+        """The cursor position is known: go to the next/previous bookmark."""
+        direction = 1 if self._caret_request == "next" else -1
+        if info is not None:
+            page, offset = int(info["page"]), int(info["offset"])
+        elif self._last_jump is not None:
+            page, offset = self._last_jump      # the cursor cannot be read: carry on from the last bookmark visited
+        else:
+            page, offset = (self.current_page or 0), 0
+        found = bookmarks.neighbour(self._bookmarks, page, offset, direction)
+        if found is None:
+            self.announce("No next bookmark." if direction > 0 else "No previous bookmark.", interrupt=True)
+            return
+        bm, place, total = found
+        self._jump_to_bookmark(bm, f"Bookmark {place} of {total}, {bm['name']}.")
+
+    @_bookmark_guard
+    def _on_bookmark_caret(self, raw: str):
+        """The page sent where the reading cursor is as a message (the
+        fallback of _request_caret)."""
+        from urllib.parse import unquote
+        info = None
+        if raw and raw != "none":
+            try:
+                info = json.loads(unquote(raw))
+                int(info["page"]); int(info["offset"])
+            except (ValueError, KeyError, TypeError):
+                info = None
+        self._handle_caret(info)
+
+    @_bookmark_guard
+    def _handle_caret(self, info):
+        """The cursor position is known (or None): ask for a bookmark name
+        (Grab key, A) or step to the next/previous bookmark (Alt+N / Alt+P)."""
+        _log_note("bookmarks", f"{self._caret_request}: cursor at {info!r}")
+        if self._caret_request in ("next", "prev"):
+            self._step_from(info)
+            return
+        if info is None:
+            # The cursor position could not be read: use the start of the current page.
+            if self.current_page is None:
+                self.announce("Could not tell where you are in the document.")
+                return
+            info = {"page": self.current_page, "offset": 0, "context": ""}
+        page = int(info["page"])
+        dlg = AddBookmarkDialog(self, page, info.get("context", ""))
+        _ensure_foreground_for_dialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                self.announce("Bookmark not saved.")
+                return
+            name = dlg.get_name()
+        finally:
+            dlg.Destroy()
+        bm = bookmarks.new_bookmark(name, page, int(info["offset"]), info.get("context", ""))
+        self._bookmarks.append(bm)
+        self._bookmarks = bookmarks.sorted_bookmarks(self._bookmarks)
+        problem = self._persist_bookmarks()
+        self._bookmarks_unsaved = bool(problem) or not self._bookmark_targets
+        msg = f'Bookmark "{bm["name"]}" saved on page {page}.'
+        if problem:
+            msg += " " + problem
+        elif not self._bookmark_targets:
+            msg += (" To keep it, save the document with Save/Export Document, as an HTML save "
+                    "or as a PDF in OCR format. You will also be asked when you close it.")
+        self.announce(msg, interrupt=True)
+        wx.CallLater(120, self._focus_after_goto)
+
+    def _persist_bookmarks(self):
+        """Writes the bookmark list into every saved file of this document.
+        Returns None if all went well, otherwise a short problem sentence."""
+        failed = []
+        for path, fmt in list(self._bookmark_targets.items()):
+            try:
+                bookmarks.save_to_file(path, fmt, self._bookmarks)
+            except Exception as ex:
+                failed.append(f"{os.path.basename(path)} ({type(ex).__name__})")
+        if failed:
+            return ("The bookmark could not be written into " + ", ".join(failed)
+                    + ". Is the file open in another program or read-only?")
+        return None
+
+    # -- B: list and go
+    @_bookmark_guard
+    def grab_show_bookmarks(self):
+        if not self.pages_html:
+            self.announce("Open a document first.")
+            return
+        if not self._bookmarks:
+            self.announce("This document has no bookmarks. Press the Grab Action Key, then A, to add one.")
+            return
+        dlg = BookmarkListDialog(self, self._bookmarks, delete_mode=False)
+        _ensure_foreground_for_dialog(self)
+        try:
+            chosen = dlg.get_chosen() if dlg.ShowModal() == wx.ID_OK else None
+        finally:
+            dlg.Destroy()
+        if chosen is None:
+            wx.CallLater(120, self._focus_after_goto)
+            return
+        self._jump_to_bookmark(chosen)
+
+    @_bookmark_guard
+    def _jump_to_bookmark(self, bm: dict, label: str = ""):
+        """Goes to the bookmark's page, then puts the cursor on its line."""
+        page = bm["page"]
+        if page not in self.pages_html:
+            self.announce(f"Page {page} is not available in this document.")
+            return
+        already_showing = (page == self.current_page and self._combined_pages is not None
+                           and not self._webview_focus_pending)
+        if not already_showing:
+            self.go_to_page(page)
+        # Say what was activated first, at once (cutting off whatever was
+        # being read); the cursor lands on the line a moment later and NVDA
+        # then reads that line.
+        self._last_jump = (int(bm["page"]), int(bm["offset"]))
+        self.announce(label or f'Bookmark {bm["name"]}.', interrupt=True)
+        # After a dialog closes, keyboard focus is not yet back in the page.
+        # NVDA only follows a focus change made while the page really has the
+        # keyboard (otherwise it restores its old cursor position when the page
+        # regains focus - the cursor stayed on the line the person came from).
+        # So: bring focus back first, wait, THEN move the cursor - the same
+        # order Find in Document uses.
+        self._focus_after_goto()
+        wx.CallLater(400 if already_showing else 650, self._finish_bookmark_jump, bm, 0)
+
+    @_bookmark_guard
+    def _finish_bookmark_jump(self, bm: dict, tries: int):
+        # The page may still be loading after go_to_page: wait for it.
+        if self._webview_focus_pending and tries < 15:
+            wx.CallLater(150, self._finish_bookmark_jump, bm, tries + 1)
+            return
+        # Also starts the page's three-second guard that puts the cursor back
+        # if Windows handing focus back to the page pulls it to the page top.
+        self._focus_after_goto()
+        self._run_goto_offset(bm)
+
+    def _run_goto_offset(self, bm: dict):
+        try:
+            spoken = f"Bookmark {bm['name']}" + (f", {bm['context']}" if bm.get("context") else "")
+            result = self.web_view.RunScript(
+                f"arGotoOffset({int(bm['page'])}, {int(bm['offset'])}, {json.dumps(spoken)});")
+            if isinstance(result, tuple) and len(result) == 2:
+                ok, value = result
+                if not ok or value in (False, "false"):
+                    _log_note("bookmarks", f"jump to page {bm['page']} offset {bm['offset']} reported: {result!r}")
+        except Exception as ex:
+            _log_note("bookmarks", f"jump to page {bm['page']} offset {bm['offset']} failed: {type(ex).__name__}: {ex}")
+
+    # -- D: delete
+    @_bookmark_guard
+    def grab_delete_bookmark(self):
+        if not self.pages_html:
+            self.announce("Open a document first.")
+            return
+        if not self._bookmarks:
+            self.announce("This document has no bookmarks to delete.")
+            return
+        dlg = BookmarkListDialog(self, self._bookmarks, delete_mode=True)
+        _ensure_foreground_for_dialog(self)
+        try:
+            dlg.ShowModal()
+            remaining = dlg.get_remaining()
+        finally:
+            dlg.Destroy()
+        removed = len(self._bookmarks) - len(remaining)
+        if removed:
+            self._bookmarks = remaining
+            problem = self._persist_bookmarks()
+            self._bookmarks_unsaved = bool(problem) or (not self._bookmark_targets and bool(self._bookmarks))
+            msg = f"{removed} bookmark{'s' if removed != 1 else ''} deleted."
+            self.announce(msg + (" " + problem if problem else ""), interrupt=True)
+        else:
+            self.announce("No bookmark deleted.", interrupt=True)
+        wx.CallLater(120, self._focus_after_goto)
 
     def go_to_relative(self, delta: int):
         if self.current_page is None:
@@ -5895,6 +6658,19 @@ class MainFrame(wx.Frame):
                     wx.CallAfter(self._on_cursor_entered_page, int(cmd.split(":", 1)[1]))
                 except ValueError:
                     pass
+            elif cmd == "grabstart":
+                # Grab Action Key pressed inside the page (fallback when the
+                # system-level hook is not running).
+                wx.CallAfter(self.grab_layer_start)
+            elif cmd.startswith("grabkey:"):
+                wx.CallAfter(self._grab_key_from_page, cmd.split(":", 1)[1])
+            elif cmd == "bmnext":
+                wx.CallAfter(self.bookmark_step, 1)
+            elif cmd == "bmprev":
+                wx.CallAfter(self.bookmark_step, -1)
+            elif cmd.startswith("bmcaret:"):
+                # The page answering "where is the reading cursor?" (see arReportCaret).
+                wx.CallAfter(self._on_bookmark_caret, cmd.split(":", 1)[1])
             elif cmd == "first":
                 wx.CallAfter(self.on_nav_first, None)   # same reentrancy reasoning as "next" above
             elif cmd == "last":
@@ -6009,7 +6785,7 @@ class MainFrame(wx.Frame):
             wx.LaunchDefaultBrowser(url)
 
     def on_close(self, event):
-        if event.CanVeto() and not self._maybe_save_before_closing():
+        if event.CanVeto() and not self._closing_for_update and not self._maybe_save_before_closing():
             event.Veto()
             return
         audio_announcer.stop()
